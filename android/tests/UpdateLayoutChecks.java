@@ -16,7 +16,7 @@ public final class UpdateLayoutChecks {
         String hash = new String(new char[64]).replace('\0', 'a');
         String[] urls = UpdatePolicy.downloads("0.4.12");
         check(urls.length == 1, "one maintained artifact; no mirror/original fallback");
-        check(urls[0].equals("https://github.com/XingXing526225591/Movie/releases/download/android-tv-v0.4.12/Movie-0.4.12-android-tv.apk"), "maintained TV release path");
+        check(urls[0].equals("https://github.com/xxing7788/Movie/releases/download/android-tv-v0.4.12/Movie-0.4.12-android-tv.apk"), "maintained TV release path");
         String[] mobileUrls = UpdatePolicy.downloads("0.4.12", true);
         for (String url : mobileUrls) {
             check(url.endsWith("-android-mobile.apk"), "mobile route stays mobile");
@@ -49,13 +49,15 @@ public final class UpdateLayoutChecks {
                     urls[0].replace("github.com/", "github.com.evil/"),
                     urls[0].replace("/releases/", "/../releases/"),
                     urls[0].replace("/releases/", "/%72eleases/"),
-                    urls[0].replace("XingXing526225591", "other"),
+                    urls[0].replace("xxing7788", "other"),
+                    urls[0].replace("xxing7788", "XingXing526225591"),
                     urls[0].replace("github.com", "name@github.com"),
                     urls[0].replace("github.com", "github.com:443")
                 }) bad(url);
-        check(UpdatePolicy.feeds("preview")[0].equals("https://raw.githubusercontent.com/XingXing526225591/Movie/main/updates/android-tv-preview.json"), "maintained preview feed only");
+        check(UpdatePolicy.feeds("preview")[0].equals("https://raw.githubusercontent.com/xxing7788/Movie/main/updates/android-tv-preview.json"), "maintained preview feed only");
         bad("https://github.com/Pilipala9919/MarcoMovie/releases/download/v0.4.12-preview/Movie-0.4.12-preview.apk");
         bad("https://marcotv.wlj9919.top/movie/Movie-0.4.12-preview.apk");
+        check(!UpdatePolicy.transferUrl("https://raw.githubusercontent.com/XingXing526225591/Movie/main/updates/android-tv.json"), "old account feed rejected after rename");
         check(!UpdatePolicy.transferUrl("https://raw.githubusercontent.com/other/MarcoMovie/main/updates/android-tv.json"), "other repository feed rejected");
         check(!UpdatePolicy.transferUrl("https://marcotv.wlj9919.top/movie/a.apk"), "original mirror redirects rejected");
         check(

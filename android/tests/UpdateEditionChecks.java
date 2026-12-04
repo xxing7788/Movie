@@ -39,7 +39,7 @@ public final class UpdateEditionChecks {
                 .put("url", UpdatePolicy.RELEASES + platform + "-v" + version + "/" + name)
                 .put(
                         "githubUrl",
-                        "https://github.com/XingXing526225591/Movie/releases/download/"
+                        "https://github.com/xxing7788/Movie/releases/download/"
                                 + platform
                                 + "-v"
                                 + version
@@ -90,8 +90,11 @@ public final class UpdateEditionChecks {
             noAlias.remove("githubUrl");
             check(new UpdateRelease(noAlias, "stable", mobile).downloads.length == 1, "canonical URL needs no alternate metadata");
             JSONObject oldOwner = feed(mobile, "0.5.7", 57);
-            oldOwner.put("url", oldOwner.getString("url").replace("XingXing526225591", "Pilipala9919"));
+            oldOwner.put("url", oldOwner.getString("url").replace("xxing7788", "Pilipala9919"));
             rejects("original owner rejected", () -> new UpdateRelease(oldOwner, "stable", mobile));
+            JSONObject renamedOwner = feed(mobile, "0.5.7", 57);
+            renamedOwner.put("url", renamedOwner.getString("url").replace("xxing7788", "XingXing526225591"));
+            rejects("previous account URL rejected after rename", () -> new UpdateRelease(renamedOwner, "stable", mobile));
             JSONObject noPlatform = feed(mobile, "0.5.7", 57);
             noPlatform.remove("platform");
             rejects("maintained feed must declare edition", () -> new UpdateRelease(noPlatform, "stable", mobile));

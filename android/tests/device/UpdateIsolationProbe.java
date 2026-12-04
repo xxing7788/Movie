@@ -77,7 +77,7 @@ public final class UpdateIsolationProbe extends Instrumentation {
                 .put("url", UpdatePolicy.RELEASES + platform + "-v" + version + "/" + name)
                 .put(
                         "githubUrl",
-                        "https://github.com/XingXing526225591/Movie/releases/download/"
+                        "https://github.com/xxing7788/Movie/releases/download/"
                                 + platform
                                 + "-v"
                                 + version
@@ -190,23 +190,24 @@ public final class UpdateIsolationProbe extends Instrumentation {
                             null,
                             (url, offset) -> {
                                 requests.add(url);
-                                return response(url, requests.size() == 1 ? otherFeed : ownFeed);
+                                return response(url, ownFeed);
                             });
             fallback.check(true);
             idle(fallback);
             check(
-                    "wrong_mirror_falls_back_to_own_feed",
+                    "valid_own_feed_offers_own_release",
                     fallback.available != null
                             && fallback.available.url.equals(ownFeed.getString("url")));
             String[] urls = UpdatePolicy.feeds("stable", mobile);
             check(
                     "edition_feed_order",
-                    requests.size() == 2
-                            && requests.get(0).equals(urls[0])
-                            && requests.get(1).equals(urls[1]));
+                    urls.length == 1
+                            && requests.size() == 1
+                            && requests.get(0).equals(urls[0]));
             check(
                     "actual_release_tag_retained",
-                    fallback.available.downloads[1].equals(ownFeed.getString("githubUrl")));
+                    fallback.available.downloads.length == 1
+                            && fallback.available.downloads[0].equals(ownFeed.getString("githubUrl")));
             UpdateManager foreign =
                     manager("foreign", null, (url, offset) -> response(url, otherFeed));
             foreign.check(true);

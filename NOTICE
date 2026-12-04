@@ -24,7 +24,7 @@ Since 0.4.7, launch motion is composed by StartupIntro using the owner-provided
 high-resolution logo and native text. The earlier startup.mp4 brand asset
 is retained for provenance and is not used by the launch overlay.
 
-Independent Android maintenance branch: XingXing526225591/Movie.
+Independent Android maintenance branch: xxing7788/Movie.
 Original authorship, GPL-3.0-only and third-party notices remain unchanged.
 The maintenance branch also carries a snapshot of the previously selected public
 live catalogue RaycornM/TVbox-IPTV (Tivi.txt). See docs/GITHUB_RELEASES.md for

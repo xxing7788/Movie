@@ -17,7 +17,7 @@ from sync_movie_mirror import apk_identity
 from tv_update import LocalTools, EXPECTED_SIGNER, candidate, output_directory
 
 ROOT = Path(__file__).resolve().parents[1]
-REPOSITORY = 'XingXing526225591/Movie'
+REPOSITORY = 'xxing7788/Movie'
 
 
 def feed(identity, digest, size, notes):

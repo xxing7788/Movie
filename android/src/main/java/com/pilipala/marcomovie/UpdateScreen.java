@@ -32,8 +32,8 @@ import java.util.Locale;
 
 /**
  * iOS Software Update (`通用 -> 软件更新`) inspired update center for Android Mobile and Android TV.
- * Prioritizes the mirror station for both metadata feeds and APK packages with automatic GitHub
- * fallback and SHA-256 + signature verification before installation.
+ * Uses this maintained GitHub repository only, with bounded official API fallback and
+ * SHA-256 + signature verification before user-confirmed installation.
  */
 final class UpdateScreen {
     static final int INSTALL = 1401;
@@ -94,11 +94,11 @@ final class UpdateScreen {
             heading.setTypeface(null, Typeface.BOLD);
             topNav.addView(heading, new LinearLayout.LayoutParams(0, -2, 1f));
 
-            TextView mirrorBadge = a.text("镜像站优先", 11.5f, 0xff34d399);
-            mirrorBadge.setTypeface(null, Typeface.BOLD);
-            mirrorBadge.setPadding(a.dp(10), a.dp(4), a.dp(10), a.dp(4));
-            mirrorBadge.setBackground(cardSurface(0x2630d158, 0x1a30d158, 999, 0x5534d399));
-            topNav.addView(mirrorBadge, new LinearLayout.LayoutParams(-2, -2));
+            TextView sourceBadge = a.text("GitHub 官方", 11.5f, 0xff34d399);
+            sourceBadge.setTypeface(null, Typeface.BOLD);
+            sourceBadge.setPadding(a.dp(10), a.dp(4), a.dp(10), a.dp(4));
+            sourceBadge.setBackground(cardSurface(0x2630d158, 0x1a30d158, 999, 0x5534d399));
+            topNav.addView(sourceBadge, new LinearLayout.LayoutParams(-2, -2));
             a.body.addView(topNav, new LinearLayout.LayoutParams(-1, -2));
         } else {
             LinearLayout titleRow = a.row();
@@ -107,11 +107,11 @@ final class UpdateScreen {
             heading.setTypeface(null, Typeface.BOLD);
             titleRow.addView(heading, new LinearLayout.LayoutParams(0, -2, 1f));
 
-            TextView mirrorBadge = a.text("镜像站优先 · 自动校验签名", 12.5f, 0xff34d399);
-            mirrorBadge.setTypeface(null, Typeface.BOLD);
-            mirrorBadge.setPadding(a.dp(12), a.dp(5), a.dp(12), a.dp(5));
-            mirrorBadge.setBackground(cardSurface(0x2630d158, 0x1a30d158, 999, 0x5534d399));
-            titleRow.addView(mirrorBadge, new LinearLayout.LayoutParams(-2, -2));
+            TextView sourceBadge = a.text("GitHub 官方 · 校验签名", 12.5f, 0xff34d399);
+            sourceBadge.setTypeface(null, Typeface.BOLD);
+            sourceBadge.setPadding(a.dp(12), a.dp(5), a.dp(12), a.dp(5));
+            sourceBadge.setBackground(cardSurface(0x2630d158, 0x1a30d158, 999, 0x5534d399));
+            titleRow.addView(sourceBadge, new LinearLayout.LayoutParams(-2, -2));
             a.body.addView(titleRow, new LinearLayout.LayoutParams(-1, -2));
             a.gap(a.body, 14);
         }
@@ -169,7 +169,7 @@ final class UpdateScreen {
         progContainer.setPadding(0, a.dp(16), 0, 0);
         LinearLayout progLabelRow = a.row();
         progLabelRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView progTitle = a.text("正在优先从镜像站传输安装包…", 12, MainActivity.MUTED);
+        TextView progTitle = a.text("正在从 GitHub 传输并校验安装包…", 12, MainActivity.MUTED);
         progLabelRow.addView(progTitle, new LinearLayout.LayoutParams(0, -2, 1f));
         progressPercentView = a.text("0%", 12, 0xff5ac8fa);
         progressPercentView.setTypeface(null, Typeface.BOLD);
@@ -293,7 +293,7 @@ final class UpdateScreen {
         a.gap(a.body, 16);
 
         // =====================================================================
-        // 2. iOS INSET-GROUPED SETTINGS CARD (Automatic Updates & Mirror Policy)
+        // 2. iOS INSET-GROUPED SETTINGS CARD (Automatic Updates & Repository Policy)
         // =====================================================================
         LinearLayout groupCard = a.vertical();
         groupCard.setBackground(cardSurface(0xb81b2320, 0xb8131917, 20, 0x26ffffff));
@@ -402,14 +402,14 @@ final class UpdateScreen {
         divLp2.rightMargin = a.dp(18);
         groupCard.addView(rowDiv2, divLp2);
 
-        // Row 3: Mirror Source Priority Info
+        // Row 3: Maintained Repository Info
         LinearLayout sourceRow = a.row();
         sourceRow.setGravity(Gravity.CENTER_VERTICAL);
         sourceRow.setPadding(a.dp(18), a.dp(16), a.dp(18), a.dp(16));
-        TextView sourceTitle = a.text("下载线路优先级", 15f, MainActivity.WHITE);
+        TextView sourceTitle = a.text("更新来源", 15f, MainActivity.WHITE);
         sourceTitle.setTypeface(null, Typeface.BOLD);
         sourceRow.addView(sourceTitle, new LinearLayout.LayoutParams(0, -2, 1f));
-        TextView sourceVal = a.text("镜像站优先 · GitHub 备用", 13f, 0xff34d399);
+        TextView sourceVal = a.text("GitHub 官方 · 同仓库 API 备用", 13f, 0xff34d399);
         sourceRow.addView(sourceVal, new LinearLayout.LayoutParams(-2, -2));
         groupCard.addView(sourceRow, new LinearLayout.LayoutParams(-1, -2));
 
@@ -418,7 +418,7 @@ final class UpdateScreen {
         a.gap(a.body, 14);
         TextView footer =
                 a.text(
-                        "各平台版本独立推进。检查更新与下载安装包均优先连接镜像站（marcotv.wlj9919.top），不可用时自动无缝回退至 GitHub 官方源。安装前自动核验 SHA-256 摘要与开发者签名。",
+                        "仅从 " + UpdatePolicy.REPOSITORY + " 检查更新与下载。优先直连 GitHub，传输故障可使用同仓库官方 API；安装前核验平台、版本、SHA-256 与现有签名。",
                         12f,
                         MainActivity.MUTED);
         footer.setPadding(a.dp(6), 0, a.dp(6), a.dp(16));
@@ -495,7 +495,7 @@ final class UpdateScreen {
             } else {
                 notesHeading.setText("版本特性与安全保障");
                 notesBody.setText(
-                        "• 镜像站优先加速：检查更新与下载 APK 均优先拉取镜像站资源，异常时自动切换 GitHub\n"
+                        "• 独立维护更新：仅从 " + UpdatePolicy.REPOSITORY + " 检查更新与下载，同仓库官方 API 作为有界备用通路\n"
                                 + "• 平台独立演进：手机端与电视端按各自平台节奏独立发布版本号\n"
                                 + "• 完整性与签名保护：安装前严格校验 SHA-256 与应用签名，覆盖升级保留全部片源配置与历史记录");
             }

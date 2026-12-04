@@ -38,4 +38,8 @@ for file in ('StartupIntro.java', 'HomeDock.java', 'SettingsScreen.java', 'Updat
     source = (ROOT / 'android/src/main/java/com/pilipala/marcomovie' / file).read_text('utf-8')
     check('Marco Movie' not in source, 'primary UI name ' + file)
 check('Movie-' in (ROOT / 'android/src/main/java/com/pilipala/marcomovie/UpdateScreen.java').read_text('utf-8'), 'installer UI filename')
+update_ui = (ROOT / 'android/src/main/java/com/pilipala/marcomovie/UpdateScreen.java').read_text('utf-8')
+check('镜像站' not in update_ui, 'update UI must not advertise the removed mirror')
+check('marcotv.wlj9919.top' not in update_ui, 'old mirror hostname removed from update UI')
+check('GitHub 官方' in update_ui and '同仓库' in update_ui, 'actual maintained update source explained')
 print('ALL PASS maintained_brand_checks:', checks, '; no TV/network/signing')

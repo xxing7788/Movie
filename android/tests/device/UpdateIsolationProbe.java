@@ -21,6 +21,7 @@ public final class UpdateIsolationProbe extends Instrumentation {
     final JSONObject report = new JSONObject();
     final List<UpdateManager> managers = new ArrayList<>();
     int checks;
+    final String runId = java.util.UUID.randomUUID().toString();
     String expectedEdition;
 
     @Override
@@ -51,7 +52,9 @@ public final class UpdateIsolationProbe extends Instrumentation {
     }
 
     File fixture(String name) throws Exception {
-        File file = new File(getTargetContext().getCacheDir(), "update-isolation-" + name + ".apk");
+        File folder = new File(getTargetContext().getCacheDir(), "movie-owned-fixtures-" + runId);
+        if (!folder.isDirectory() && !folder.mkdirs()) throw new java.io.IOException("fixture directory");
+        File file = new File(folder, name + ".apk");
         try (InputStream in = getContext().getAssets().open(name + ".apk");
                 FileOutputStream out = new FileOutputStream(file)) {
             byte[] buffer = new byte[8192];
@@ -89,15 +92,20 @@ public final class UpdateIsolationProbe extends Instrumentation {
 
     UpdateManager manager(String id, JSONObject cached, UpdateManager.Connector connector)
             throws Exception {
-        Context c = getTargetContext();
-        SharedPreferences prefs = c.getSharedPreferences("update_isolation_" + id, 0);
+        final File isolated = new File(getTargetContext().getCacheDir(), "movie-owned-updater-" + runId + "/" + id);
+        if (!isolated.isDirectory() && !isolated.mkdirs()) throw new java.io.IOException("isolated cache directory");
+        Context c = new android.content.ContextWrapper(getTargetContext()) {
+            @Override public File getCacheDir() { return isolated; }
+        };
+        SharedPreferences prefs = c.getSharedPreferences("movie_owned_updater_" + runId + "_" + id, 0);
         prefs.edit()
-                .clear()
                 .putString("channel", "stable")
                 .putString("mode", "notify")
                 .putString("metadata", cached == null ? "" : cached.toString())
                 .commit();
         UpdateManager manager = new UpdateManager(c, prefs, connector);
+        if (!manager.folder().getCanonicalFile().equals(new File(isolated, "updates").getCanonicalFile()))
+            throw new java.io.IOException("updater test cache escaped its owned directory");
         managers.add(manager);
         return manager;
     }
@@ -245,7 +253,8 @@ public final class UpdateIsolationProbe extends Instrumentation {
             check(
                     "downloaded_apk_exact_hash",
                     UpdateManager.sha(downloader.apk()).equals(ownFeed.getString("sha256")));
-            report.put("edition", actual).put("checks", checks).put("passed", true);
+            report.put("edition", actual).put("checks", checks).put("passed", true)
+                    .put("test_cache_isolated", true).put("production_update_cache_written", false);
         } catch (Throwable error) {
             try {
                 report.put("passed", false).put("error", error.toString());

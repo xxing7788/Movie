@@ -15,7 +15,7 @@
 - 维护工作集中于原生 Android TV；Android mobile 共享代码可构建，不能冒称已实机验收。
   其他平台源码保留原状，其旧更新服务不在此次 Android 发布范围内。
 - 包名保持 `com.pilipala.marcomovie`，仅本地使用现有签名覆盖；不上传密钥或口令。
-- 首次迁移版本预定 Android TV `0.6.3 / 101`，mobile `0.6.3 / 102`。
+- 首个独立发布版本为 Android TV `0.6.3 / 101`，mobile `0.6.3 / 102`。
   两端包名相同但用途不同，不互相覆盖，也不把更高版本码当成可跨平台安装的授权。
 - 播放器、金牌登录/预取、猫源 DURL/CDN/Range 等既有修复不回退；未复现的间歇卡顿仍未关闭。
 
@@ -35,10 +35,28 @@ Android 原生更新器只读取本仓库 `main/updates/` 下的
 APK 必须命名为 `Movie-<版本>-android-tv.apk` 或
 `Movie-<版本>-android-mobile.apk`。各版严格隔离。
 
-下载直连 GitHub；仅接受 GitHub 官方资源重定向，不携带账号认证。
-失败只对同一资产进行有限重试，不切原版或第三方代理。
+清单优先直连 raw 地址；发生连接、读取超时等传输故障时，最多再通过同仓库
+Contents API 读取这一个文件。严格验证路径、文件类型、Base64 编码和字节数。
+拒绝、限流、非法重定向及语义错误不作为切换来源或绕过检查的理由。
+
+APK 优先使用 canonical GitHub 下载地址；第二次有界尝试可通过同仓库 Release API
+查找同一个 tag、平台和文件，核对发布状态、大小及已有 digest，再从官方 asset API 下载。
+所有请求优先直连，不附 GitHub 令牌、账号 Cookie，也不使用第三方代理或原版镜像。
+API 元数据限长，重定向仅允许 GitHub 官方资源主机；连接在等待响应头之前登记取消所有权。
 续传检查 Content-Range，完成后校验体积、SHA-256、包名、版本、平台及现有签名。
 安装由用户确认，不是静默安装。网络失败不影响现有版本。
+
+接口约定依据 GitHub 官方 [Contents API](https://docs.github.com/en/rest/repos/contents#get-repository-content)
+及 [Release assets API](https://docs.github.com/en/rest/releases/assets#get-a-release-asset)；
+公开资源可匿名读取。接口可行性不等于完整 App 更新流程已经验收。
+
+### 候选与正式构建
+
+0.6.4 更新通路修复采用真实候选构建 TV `103` / mobile `104`；预留正式构建
+TV `105` / mobile `106`。两次均须对应各自真实提交和同签名完整 APK。
+相同 versionName 下，versionCode 仍必须单调递增；不能改清单伪装旧 APK 的版本，
+不能安装夹具 APK 代替真正的更新闭环，也不能覆盖已发布的同 tag 资产。
+源码里的预留版本号不是相应 Release 已发布或已验收的声明。
 
 ## 本地发布顺序
 

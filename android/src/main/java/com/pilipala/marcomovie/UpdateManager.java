@@ -53,15 +53,23 @@ final class UpdateManager {
     }
 
     final Connector connector;
+    final GithubUpdateTransport transport;
 
     private UpdateManager(Context c) {
-        this(c, c.getSharedPreferences("updates", 0), UpdateManager::open);
+        this(c, c.getSharedPreferences("updates", 0), null);
     }
 
     UpdateManager(Context c, SharedPreferences preferences, Connector connection) {
         context = c;
         prefs = preferences;
-        connector = connection;
+        transport = connection == null ? createTransport(new GithubUpdateTransport.Control() {
+            public boolean cancelled() { return cancel; }
+            public void opened(HttpURLConnection value) { activeConnection = value; }
+            public void closed(HttpURLConnection value) {
+                if (activeConnection == value) activeConnection = null;
+            }
+        }) : null;
+        connector = connection == null ? transport::open : connection;
         int code = installedCode(c), old = prefs.getInt("installed_code", code);
         if (code > old) {
             prefs.edit()
@@ -312,11 +320,15 @@ final class UpdateManager {
                     message = "正在从 GitHub 下载 " + r.version;
                     changed();
                     try {
-                        transfer(r, part, sources[source]);
+                        transfer(r, part, sources[source], attempt > 0 && transport != null);
                         failure = null;
                     } catch (IOException e) {
                         failure = e;
                         if (cancel) throw new InterruptedIOException();
+                        if (e instanceof GithubUpdateTransport.HttpFailure) {
+                            int status = ((GithubUpdateTransport.HttpFailure) e).status;
+                            if (status == 401 || status == 403 || status == 404 || status == 429) break;
+                        }
                         if (e.getMessage() != null && e.getMessage().contains("404")) break;
                     }
                 }
@@ -349,9 +361,11 @@ final class UpdateManager {
         }
     }
 
-    private void transfer(Release r, File part, String address) throws Exception {
+    private void transfer(Release r, File part, String address, boolean alternate) throws Exception {
         long offset = part.length();
-        HttpURLConnection conn = connector.open(address, offset);
+        HttpURLConnection conn = alternate
+                ? transport.openArtifactApi(address, offset, r.size, r.sha)
+                : connector.open(address, offset);
         activeConnection = conn;
         try {
             long start =
@@ -456,37 +470,15 @@ final class UpdateManager {
         return open(address, 0);
     }
 
+    private static GithubUpdateTransport createTransport(GithubUpdateTransport.Control control) {
+        return new GithubUpdateTransport(
+                address -> (HttpURLConnection) new URL(address).openConnection(Proxy.NO_PROXY),
+                encoded -> android.util.Base64.decode(encoded, android.util.Base64.DEFAULT),
+                control);
+    }
+
     private static HttpURLConnection open(String address, long offset) throws Exception {
-        for (int hops = 0; hops < 6; hops++) {
-            if (!UpdatePolicy.transferUrl(address)) throw new IOException("untrusted host");
-            HttpURLConnection c =
-                    (HttpURLConnection) new URL(address).openConnection(Proxy.NO_PROXY);
-            c.setInstanceFollowRedirects(false);
-            c.setConnectTimeout(12000);
-            c.setReadTimeout(45000);
-            if (offset > 0) c.setRequestProperty("Range", "bytes=" + offset + "-");
-            c.setRequestProperty("User-Agent", "MarcoMovie-Updater");
-            c.setRequestProperty("Accept-Encoding", "identity");
-            c.setUseCaches(false);
-            int status;
-            try {
-                status = c.getResponseCode();
-            } catch (Exception e) {
-                c.disconnect();
-                throw e;
-            }
-            if (status == 200 || (offset > 0 && status == 206)) return c;
-            if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
-                String next = c.getHeaderField("Location");
-                c.disconnect();
-                if (next == null) throw new IOException("redirect");
-                address = new URI(address).resolve(next).toString();
-            } else {
-                c.disconnect();
-                throw new IOException("HTTP " + status);
-            }
-        }
-        throw new IOException("redirect limit");
+        return createTransport(null).open(address, offset);
     }
 
     private JSONObject readRelease(String channel) throws Exception {

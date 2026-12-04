@@ -1,0 +1,25 @@
+package com.pilipala.marcomovie;
+import java.util.*;
+final class HomeCategoryFlow {
+    static final int MAX_RETAINED_CARDS=360;
+    static class Snapshot {}
+    /* ACTUAL_STATE */
+    final int COLUMNS=6;
+    State state;
+    boolean busy;
+    String pendingFocus;
+    int draws,restores,loads;
+    boolean appended;
+    static class Screen {String focus;}
+    static class Host {Screen current=new Screen();int scroll;
+        void smoothHomeScroll(int value){scroll=value;}}
+    final Host a=new Host();
+    void drawGrid(boolean append){draws++;appended=append;}
+    void restoreFocus(){restores++;}
+    void loadCategory(boolean first){loads++;}
+    /* ACTUAL_RESTORE */
+    /* ACTUAL_WINDOW */
+    void chooseCategoryTail(String category,boolean user){
+        /* ACTUAL_CACHE_MISS_FALLBACK */
+    }
+}

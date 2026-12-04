@@ -1,0 +1,95 @@
+package com.pilipala.marcomovie;
+import java.io.*;
+import java.net.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+import java.lang.ref.WeakReference;
+import org.json.*;
+
+/** Actual controller/cache/loader/EPG methods; Android Context and external
+ * services are stubbed here. Real parser/batch has separate resource checks. */
+final class LiveControllerFlow {
+    /* ACTUAL_FIELDS */
+    /* ACTUAL_CACHE_AND_SNAPSHOT */
+    /* ACTUAL_LOADER */
+    /* ACTUAL_EMBY */
+    /* ACTUAL_LOAD_CATALOG */
+    /* ACTUAL_EPG_ENRICH */
+    /* ACTUAL_EPG_DIALOG */
+    /* ACTUAL_EPG_RESULT */
+    static List<LiveCatalog.Source> rawSourcesFor(MainActivity a){return a.sources;}
+    static void presentEpgDialog(MainActivity a,LiveCatalog.Channel channel,LiveEpgService.Guide guide){a.presented++;a.presentedGuide=guide;}
+    static void destroy(MainActivity a){a.destroyed=true;/* ACTUAL_OWNER_RELEASE */}
+}
+class Context {public Context getApplicationContext(){return this;}public File getFilesDir(){return new File("synthetic-public-files");}public File getCacheDir(){return new File("synthetic-public-cache");}}
+class ContextWrapper extends Context {final Context base;ContextWrapper(Context base){this.base=base;}@Override public Context getApplicationContext(){return base.getApplicationContext();}@Override public File getFilesDir(){return base.getFilesDir();}@Override public File getCacheDir(){return base.getCacheDir();}}
+/* ACTUAL_IO_CONTEXT */
+final class MainActivity {
+    int generation=1,engineEpoch;boolean privateMode,finishing,destroyed;
+    Cms.Config config=new Cms.Config();final Context app=new Context();final Prefs prefs=new Prefs();
+    final LiveCatalogCache.Owner liveCatalogOwner=new LiveCatalogCache.Owner();
+    final List<LiveCatalog.Source> sources=new ArrayList<>();
+    final Ui ui=new Ui();
+    final MetadataUiScope metadataUi=new MetadataUiScope(ui,g->g==generation&&!finishing&&!destroyed);
+    MetadataUiScope.Listener<?> liveEpgWaiter;
+    final ThreadPoolExecutor worker=new ThreadPoolExecutor(2,2,1,TimeUnit.SECONDS,new LinkedBlockingQueue<Runnable>(),r->{Thread t=new Thread(r,"fake-live-ui-worker");t.setDaemon(true);return t;});
+    LiveSession liveSession;int presented,proxies;LiveEpgService.Guide presentedGuide;final List<String> toasts=new ArrayList<>();
+    Context getApplicationContext(){return app;}boolean isFinishing(){return finishing;}boolean isDestroyed(){return destroyed;}
+    File getFilesDir(){return new File(privateMode?"synthetic-private-files":"synthetic-public-files");}File getCacheDir(){return new File(privateMode?"synthetic-private-cache":"synthetic-public-cache");}
+    void ensureProxy(Cms.Config expected){if(expected!=config)throw new IllegalStateException("stale proxy config");proxies++;}
+    SourceEngine engine(Cms.Site site){return new SourceEngine();}
+    void toast(String value){toasts.add(value);}String message(Throwable error){return "synthetic failure";}
+}
+final class Ui implements MetadataUiScope.Ui {
+    final List<Runnable> pending=new ArrayList<>();
+    public synchronized boolean post(Runnable task){pending.add(task);return true;}
+    public synchronized void remove(Runnable task){pending.remove(task);}
+    void drain(){for(;;){Runnable task;synchronized(this){if(pending.isEmpty())return;task=pending.remove(0);}task.run();}}
+}
+final class Prefs extends HashMap<String,String> {
+    static final String LIVE_UDPXY_URL="udp",LIVE_EPG_URL="epg",LIVE_SOURCES_JSON="sources",LIVE_URL="url",LIVE_NAME="name",LIVE_HIGH_QUALITY="hq",LIVE_STREAM_METRICS="metrics",EXPERIMENTAL_CSP="plugins";
+    String getString(String key,String fallback){return containsKey(key)?get(key):fallback;}boolean getBoolean(String key,boolean fallback){return containsKey(key)?Boolean.parseBoolean(get(key)):fallback;}
+}
+final class Cms {
+    static final class Config{}
+    static final class Site {String key="plugin",api="fixture",jar="",playUrl="",name="fixture";Object ext="";int type;final Map<String,String> headers=new LinkedHashMap<>();}
+}
+final class SourceEngine {String liveContent(String address)throws Exception{return Transport.fetch(address);}}
+final class SourceController {static SourceEngine engine(MainActivity a,Cms.Site site,TvSearchContext context)throws Exception{if(!context.matches(a.config,a.privateMode,a.engineEpoch))throw new IOException("stale engine");return a.engine(site);}}
+final class Transport {
+    static final AtomicInteger requests=new AtomicInteger();static final List<RequestScope> scopes=Collections.synchronizedList(new ArrayList<>());
+    static volatile CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(0);static volatile String body="channel";static volatile Object userContext;static volatile File userFiles;
+    static void hold(int count){entered=new CountDownLatch(count);release=new CountDownLatch(1);}
+    static String fetch(String url)throws Exception{requests.incrementAndGet();scopes.add(RequestScope.current());if(url.contains("held")){entered.countDown();for(;;)try{release.await();break;}catch(InterruptedException ignored){}}return body;}
+}
+final class LiveCatalog {
+    static final class Source {String name="live",url="",origin="";int timeoutMs=15000;Object inline;Cms.Site plugin;final Map<String,String> headers=new LinkedHashMap<>(),options=new LinkedHashMap<>();boolean isLocalProxy(){return url.startsWith("proxy:");}Source copy(){Source s=new Source();s.name=name;s.url=url;s.origin=origin;s.timeoutMs=timeoutMs;s.inline=inline;s.plugin=plugin;s.headers.putAll(headers);s.options.putAll(options);return s;}}
+    interface PluginLoader {String load(Cms.Site site,String url)throws Exception;}
+    static final class Catalog {String origin="";final List<Group> groups=new ArrayList<>();final List<String> warnings=new ArrayList<>();int channelCount(){int n=0;for(Group g:groups)n+=g.channels.size();return n;}}
+    static final class Group {String name;final List<Channel> channels=new ArrayList<>();}
+    static final class Channel {String id="",name="",logo="";final Map<String,String> options=new HashMap<>();final List<Stream> streams=new ArrayList<>();}
+    static final class Stream {String url,label;}
+    static Catalog load(Source source,PluginLoader loader)throws Exception{return parse(source.plugin==null?Transport.fetch(source.url):loader.load(source.plugin,source.url),source.url,source.headers);}
+    static Catalog parse(String raw,String origin,Map<String,String> headers){Catalog c=new Catalog();c.origin=origin;Group g=new Group();g.name="group";Channel ch=new Channel();ch.name=raw;Stream s=new Stream();s.url="http://127.0.0.1/video";ch.streams.add(s);g.channels.add(ch);c.groups.add(g);return c;}
+}
+final class LiveQualityPolicy {
+    static final String MERGED_SOURCE_URL="merged://all";static final class Metrics{}
+    static final class NamedCatalog {final String sourceName;final LiveCatalog.Catalog catalog;NamedCatalog(String name,LiveCatalog.Catalog c){sourceName=name;catalog=c;}}
+    static boolean hasGlobalIpv6Connectivity(){return false;}static Map<String,Metrics> parseMetrics(String raw){return new HashMap<>();}
+    static String metricKey(String raw){return raw;}static String canonicalChannelName(String raw){return raw;}static String standardGroupForChannel(String name,String group){return group;}
+    static LiveCatalog.Catalog mergeCatalogs(List<NamedCatalog> inputs,String udp,boolean ipv6,Map<String,Metrics> metrics,boolean hq){LiveCatalog.Catalog out=new LiveCatalog.Catalog();for(NamedCatalog input:inputs){out.groups.addAll(input.catalog.groups);out.warnings.addAll(input.catalog.warnings);}return out;}
+}
+final class UserTelevisionSource {static final String ADDRESS="http://127.0.0.1/official";}
+final class UserTelevisionCatalog {static LiveCatalog.Catalog load(Object context,LiveCatalog.Source source)throws Exception{Transport.userContext=context;Transport.userFiles=((Context)context).getFilesDir();return LiveCatalog.parse(Transport.fetch(source.url),source.url,source.headers);}}
+final class UserTelevisionHealth {static int promotions;static void promote(LiveCatalog.Catalog c,long at,boolean v6){promotions++;}}
+final class LocalProxy {static String rewrite(String url){return url;}}
+final class CatPawLiveCatalog {static String read(Object host,String url){return "catpaw";}static String materialize(Object host,String raw){return raw;}}
+final class LiveSession {final LiveCatalog.Source source;final LiveCatalog.Catalog catalog;final List<LiveCatalog.Channel> channels=new ArrayList<>();int index=0;volatile LiveEpgService.Guide epgGuide;LiveSession(LiveCatalog.Source source,LiveCatalog.Catalog c){this.source=source;catalog=c;for(LiveCatalog.Group g:c.groups)channels.addAll(g.channels);}}
+final class LiveEpgService {
+    static final class Guide {final String label;Guide(String label){this.label=label;}}
+    static volatile CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(0);static volatile RequestScope lastScope;
+    static String firstEpgUrl(LiveCatalog.Catalog c,String user){return user;}
+    static Guide load(String url)throws Exception{lastScope=RequestScope.current();entered.countDown();if(url.contains("held"))for(;;)try{release.await();break;}catch(InterruptedException ignored){}return new Guide(url);}
+    static void applyGuideToCatalog(LiveCatalog.Catalog c,Guide guide,long now){}
+}

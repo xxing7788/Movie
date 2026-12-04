@@ -1,0 +1,76 @@
+import java.util.*;
+import org.json.*;
+
+/** Actual category and normalizer methods, with only the HTTP boundary replaced by synthetic JSON. */
+public final class GoldCategoryPagingFixture {
+    @@CONSTANTS@@
+    @@METHODS@@
+    JSONObject response;
+    Map<String,String> requested;
+    JSONObject accountApi(String path, Map<String,String> params) {
+        if (!"/anonymous/video/list".equals(path)) throw new AssertionError("unexpected fixture endpoint");
+        requested = new LinkedHashMap<>(params);
+        return response;
+    }
+    static int checks;
+    static void check(boolean value, String message) {
+        if (!value) throw new AssertionError(message);
+        checks++;
+    }
+    static JSONArray rows(int count, int blocked, int malformed) throws Exception {
+        JSONArray out = new JSONArray();
+        for (int i=0;i<count;i++) {
+            if (i<malformed) {out.put(JSONObject.NULL);continue;}
+            out.put(new JSONObject().put("vodId", "synthetic-"+i)
+                    .put("vodName", i<malformed+blocked?BLOCKED[0]:"synthetic title "+i));
+        }
+        return out;
+    }
+    static JSONObject run(int raw, int blocked, int malformed, int page, Object total, String label,
+                          int expectedVisible, int expectedPages) throws Exception {
+        GoldCategoryPagingFixture f=new GoldCategoryPagingFixture();
+        JSONObject data=new JSONObject().put("list",rows(raw,blocked,malformed));
+        if (total!=null) data.put("totalPage",total);
+        f.response=new JSONObject().put("data",data);
+        JSONObject result=new JSONObject(f.category("1",page,Collections.emptyMap()));
+        check(result.getJSONArray("list").length()==expectedVisible,label+": existing content filter preserved");
+        check(result.getInt("pagecount")==expectedPages,label+": page count survives normalization/filtering");
+        check(result.getInt("page")==Math.max(1,page),label+": current page normalized");
+        check(f.requested.get("pageNum").equals(String.valueOf(Math.max(1,page))),label+": request page normalized");
+        return result;
+    }
+    static void scenario(String name) throws Exception {
+        switch(name) {
+            case "server-total": run(30,1,0,1,334,name,29,334);break;
+            case "filtered-full": run(30,1,0,1,null,name,29,2);break;
+            case "all-filtered": run(30,30,0,2,null,name,0,3);break;
+            case "malformed-full": run(30,0,1,1,null,name,29,2);break;
+            case "normalized-page": run(30,0,0,0,null,name,30,2);break;
+            default: throw new AssertionError("unknown scenario");
+        }
+    }
+    public static void main(String[] args) throws Exception {
+        if (args.length>0) {scenario(args[0]);return;}
+        for(String name:new String[]{"server-total","filtered-full","all-filtered","malformed-full","normalized-page"}) scenario(name);
+        run(30,0,0,1,null,"unfiltered full page",30,2);
+        run(29,1,0,3,null,"short last page",28,3);
+        run(0,0,0,1,null,"empty last page",0,1);
+        run(1,0,0,1,334,"short but authoritative server total",1,334);
+        run(30,0,0,1,1,"authoritative final full page",30,1);
+        run(30,0,0,1,0,"zero total falls back to raw rows",30,2);
+        run(30,1,0,1,"invalid","malformed total falls back to raw rows",29,2);
+        run(2,0,0,4,2,"stale server total cannot precede current page",2,4);
+        run(30,0,0,1,"334","numeric-string server total",30,334);
+        GoldCategoryPagingFixture f=new GoldCategoryPagingFixture();f.response=new JSONObject();
+        JSONObject empty=new JSONObject(f.category("1",1,Collections.emptyMap()));
+        check(empty.getJSONArray("list").length()==0&&empty.getInt("pagecount")==1,"missing data remains safe empty page");
+        Map<String,String> selections=new LinkedHashMap<>();selections.put("genre","synthetic genre");
+        selections.put("area","synthetic area");selections.put("year","2026");
+        f.category("1",2,selections);
+        check("synthetic genre".equals(f.requested.get("v_class")),"movie genre request preserved");
+        check("synthetic area".equals(f.requested.get("area"))&&"2026".equals(f.requested.get("year")),"area/year requests preserved");
+        f.category("2",2,selections);
+        check("synthetic genre".equals(f.requested.get("type"))&&!f.requested.containsKey("v_class"),"series type request preserved");
+        System.out.println("ALL PASS GoldCategoryPagingFlowChecks: "+checks+"; actual methods, synthetic HTTP boundary only");
+    }
+}

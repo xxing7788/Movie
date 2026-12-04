@@ -1,0 +1,37 @@
+package com.pilipala.marcomovie;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+
+public final class SchedulerBaselineChecks {
+    /* BASELINE_DECLARATIONS */
+    public static void main(String[] args) throws Exception {
+        SchedulerBaselineChecks a = new SchedulerBaselineChecks();
+        Future<?> pending = null;
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            if (args[0].equals("idle")) {
+                ThreadPoolExecutor pool = (ThreadPoolExecutor) a.worker;
+                pool.setKeepAliveTime(60, TimeUnit.MILLISECONDS);
+                pool.submit(() -> { }).get(2, TimeUnit.SECONDS);
+                long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(600);
+                while (pool.getPoolSize() != 0 && System.nanoTime() < end) Thread.sleep(5);
+                if (pool.getPoolSize() != 0) throw new AssertionError("idle page pool must retire core threads");
+            } else {
+                CountDownLatch started = new CountDownLatch(1);
+                AtomicInteger completed = new AtomicInteger();
+                a.phoneticWork.execute(() -> {
+                    started.countDown();
+                    try { release.await(); } catch (InterruptedException ignored) { }
+                });
+                if (!started.await(2, TimeUnit.SECONDS)) throw new AssertionError("fixture not started");
+                pending = RequestScope.submit(a.phoneticWork, () -> { }, completed::incrementAndGet);
+                a.phoneticWork.shutdownNow();
+                if (!pending.isCancelled() || completed.get() != 1)
+                    throw new AssertionError("shutdown must cancel queued future and release its scope");
+            }
+        } finally {
+            if (pending != null) pending.cancel(true);
+            release.countDown(); a.worker.shutdownNow(); a.phoneticWork.shutdownNow();
+        }
+    }
+}

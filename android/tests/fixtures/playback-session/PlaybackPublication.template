@@ -1,0 +1,59 @@
+package com.pilipala.marcomovie;
+import java.util.*;
+
+final class PlaybackController {
+    static void publish(MainActivity a, PlaybackSession<MoviePlayer>.Token sessionOwner, MoviePlayer ready,
+            boolean useSystemBackend, Surface[] activeSurface, boolean[] initDispatched, VideoOutput surface,
+            int ticket, int session) {
+        /* ACTUAL_PUBLICATION */
+        });
+    }
+    /* ACTUAL_RELEASE */
+    /* ACTUAL_SWITCH */
+    static void finishSeek(MainActivity a, boolean apply) { }
+    static void savePlaybackHistory(MainActivity a, boolean force) {
+        a.savedPosition = a.player == null ? 0 : a.player.getCurrentPosition();
+        a.revokedBeforeHistory = a.expectedToken == null || !a.expectedToken.current();
+    }
+    static void stopEmbySession(MainActivity a) { }
+    static void stopWeb(MainActivity a) { }
+    static void stopMagnet(MainActivity a) { }
+}
+final class MainActivity {
+    int generation = 1, playbackSession = 1; boolean finishing;
+    MoviePlayer player; final Ui ui = new Ui();
+    final PlaybackSession<MoviePlayer> playbackLifecycle = new PlaybackSession<>(MoviePlayer::release, null);
+    PlaybackSession<MoviePlayer>.Token expectedToken;
+    int savedPosition, resumeAt; boolean revokedBeforeHistory, playerLocked, miniMode, prepared, playing, hdrOff;
+    Object touchPlayerGesture, miniDetails; Runnable hideLockButton;
+    final Marker markerHost = new Marker(); final Chrome playerChrome = new Chrome();
+    Controls playbackControls = new Controls(); final Window window = new Window();
+    void clearLiveNumber() { }
+    Window getWindow() { return window; }
+    boolean isFinishing() { return finishing; }
+}
+final class Ui {
+    final List<Runnable> jobs = new ArrayList<>(); boolean reject;
+    boolean post(Runnable task) { if (reject) return false; jobs.add(task); return true; }
+    void removeCallbacks(Runnable task) { jobs.remove(task); }
+    void drain() { while (!jobs.isEmpty()) jobs.remove(0).run(); }
+}
+final class Surface { boolean valid = true; boolean isValid() { return valid; } }
+final class VideoOutput {
+    int getWidth() { return 1920; } int getHeight() { return 1080; }
+    static void setWindowHdrMode(MainActivity a, boolean hdr) { a.hdrOff = !hdr; }
+}
+final class MoviePlayer {
+    int released, surfaces, sizes;
+    void release() { released++; }
+    void setSurface(Surface surface) { surfaces++; }
+    void setSurfaceSize(int width, int height) { sizes++; }
+    int getCurrentPosition() { return released == 0 ? 12345 : 0; }
+}
+final class Marker { void abort() { } }
+final class Chrome { int switches; void cancelEpisodeHoldSwitch() { } void switchEpisode(Cms.Episode episode, Cms.Line line) { switches++; } }
+final class Controls { boolean closed; void close() { closed = true; } }
+final class Window { boolean cleared; void clearFlags(int flags) { cleared = true; } }
+final class WindowManager { static final class LayoutParams { static final int FLAG_KEEP_SCREEN_ON = 128; } }
+final class Cms { static final class Line { } static final class Episode { } }
+final class AppLog { static void w(String tag, String message, Throwable error) { } }

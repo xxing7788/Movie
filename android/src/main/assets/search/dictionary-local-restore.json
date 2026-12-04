@@ -1,0 +1,7 @@
+{
+  "source_kind": "existing local original project; no download",
+  "sha256": "0bf4df89cb4f050890a530a2db0c7bac71613497db17403ca809448b11a9b6e8",
+  "original_provenance_output_sha256": "10e57f98e861242285d679d734084183bb9e1a13b05c54c3c065c75dbc9250ff",
+  "matches_original_provenance": false,
+  "note": "The local project dictionary differs from the existing upstream-generation provenance. Keep both records; do not claim upstream digest verification."
+}

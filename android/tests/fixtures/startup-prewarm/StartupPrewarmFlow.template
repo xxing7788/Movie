@@ -1,0 +1,51 @@
+package com.pilipala.marcomovie;
+
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+
+final class MainActivity {
+    final StartupPrewarm startupPrewarm = new StartupPrewarm();
+    final ActivityWorkScheduler scheduler = new ActivityWorkScheduler(null);
+    final ExecutorService worker = scheduler.worker;
+    final Ui ui = new Ui(); View root = new View();
+    final Prefs prefs = new Prefs(); final Cms.Site site = new Cms.Site();
+    Object config = new Object(), appDialog, playbackLoading;
+    int engineEpoch;
+    boolean privateMode, foreground = true, reduced, pendingPlayerTransition, finishing, destroyed;
+    Screen current = new Screen();
+    final AtomicInteger opens = new AtomicInteger();
+    volatile TvSearchContext received;
+    boolean isFinishing() { return finishing; }
+    boolean isDestroyed() { return destroyed; }
+    /* ACTUAL_SCHEDULE */
+}
+final class Screen { boolean home = true; }
+final class Cms { static final class Site { String key = "fixture"; } }
+final class Prefs {
+    static final String SELECTED_SITE = "selected";
+    String selected = "fixture";
+    String getString(String name, String fallback) { return selected; }
+}
+final class View {
+    final List<Runnable> frames = new ArrayList<>();
+    void postOnAnimation(Runnable task) { frames.add(task); }
+    void removeCallbacks(Runnable task) { frames.remove(task); }
+    void frame() { frames.remove(0).run(); }
+}
+final class Ui {
+    final List<Runnable> timers = new ArrayList<>();
+    void postDelayed(Runnable task, long delay) { timers.add(task); }
+    void removeCallbacks(Runnable task) { timers.remove(task); }
+    void timer() { timers.remove(0).run(); }
+}
+// Contract double: the production engine entry checks this context under its Activity lock.
+final class SourceController {
+    static void engine(MainActivity a, Cms.Site site, TvSearchContext context) throws Exception {
+        synchronized (a) {
+            a.received = context;
+            if (!context.matches(a.config, a.privateMode, a.engineEpoch)) throw new Exception("stale");
+            a.opens.incrementAndGet();
+        }
+    }
+}

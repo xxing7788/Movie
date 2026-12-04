@@ -1,0 +1,55 @@
+package com.pilipala.marcomovie;
+import android.app.*;
+import android.content.SharedPreferences;
+import android.os.Handler;
+import android.view.View;
+import android.widget.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.io.*;
+import org.json.*;
+import com.pilipala.emby.EmbyAccounts;
+
+class MainActivity extends Activity {
+    Cms.Config config=new Cms.Config();SharedPreferences prefs=new MemoryPrefs();
+    int generation=1,engineEpoch=1,saves,merges,opens,toasts;boolean privateMode,switchingPrivacy;
+    final Handler ui=new Handler();
+    String message(Exception error){return error.getMessage();}void toast(String text){toasts++;}
+}
+class Cms {static class Config{}static boolean isHttp(String url){return url.startsWith("http");}static Config parseConfig(String raw,String base){return new Config();}}
+class TvSearchContext {final Cms.Config config;final boolean privacy;final int epoch;
+    TvSearchContext(Cms.Config c,boolean p,int e){config=c;privacy=p;epoch=e;}
+    boolean matches(Cms.Config c,boolean p,int e){return config==c&&privacy==p&&epoch==e;}}
+class SourceController {static void mergeOrSaveConfig(MainActivity a,Cms.Config config,String s,boolean b){a.merges++;}}
+class AppDialog extends Dialog {final Button button=new Button();AppDialog(MainActivity a){super(a);}Button getButton(int which){return button;}}
+class Controls {
+    static AppDialog alist;static Dialog emby;static Button embySubmit;static TextView embyStatus;
+    static EditText embyPass;
+    static volatile boolean fail;
+    static volatile CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(0),ended=new CountDownLatch(1);
+    static void reset(boolean block){fail=false;entered=new CountDownLatch(1);release=new CountDownLatch(block?1:0);ended=new CountDownLatch(1);Handler.drain();}
+    static void request()throws Exception {entered.countDown();try{release.await(4,TimeUnit.SECONDS);if(fail)throw new IOException("synthetic server denied");}finally{ended.countDown();}}
+}
+class AlistEngine {
+    static String normalizeBaseUrl(String raw){return raw;}
+    static class MountConfig {
+        final String id,name,baseUrl,rootPath,username,password,token,folderPassword;
+        MountConfig(String i,String n,String b,String r,String u,String p,String t,String f){id=i;name=n;baseUrl=b;rootPath=r;username=u;password=p;token=t;folderPassword=f;}
+    }
+    static class Client {Client(MountConfig candidate){}int testConnection()throws Exception{Controls.request();return 7;}}
+}
+class AlistAccounts {
+    static void save(MainActivity a,AlistEngine.MountConfig candidate){a.saves++;}
+    static void openMountInApp(MainActivity a,AlistEngine.MountConfig candidate){a.opens++;}
+    static JSONObject toSiteJson(AlistEngine.MountConfig candidate)throws Exception{return new JSONObject().put("name",candidate.name);}
+    static void openEditor(final MainActivity a,final AlistEngine.MountConfig existing,final Runnable onUpdated){
+        final AppDialog dialog=new AppDialog(a);Controls.alist=dialog;dialog.show();
+        final EditText urlInput=new EditText("http://127.0.0.1/never-contacted"),nameInput=new EditText("fake"),pathInput=new EditText("/"),
+                userInput=new EditText("fake"),passInput=new EditText("fake"),tokenInput=new EditText(""),dirPassInput=new EditText("");
+        final TextView status=new TextView();
+/* ACTUAL_ALIST_TAIL */
+/* ACTUAL_ALIST_RESULT */
+}
+class EmbyEngine {
+/* ACTUAL_EMBY_CONNECT */
+}

@@ -1,0 +1,64 @@
+package com.pilipala.marcomovie;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+
+/** Actual test settling/drain methods with a real JDK executor paused inside queue.poll(). */
+public final class HdFixtureQuiescenceChecks {
+    @@ACTUAL_SETTLE@@
+    @@ACTUAL_FAILURE_DIAGNOSTICS@@
+    static void await(Callable<Boolean> condition)throws Exception {
+        long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+        while(!condition.call()&&System.nanoTime()<end)Thread.sleep(1);
+        if(!condition.call())throw new AssertionError("controlled executor prerequisite timed out");
+    }
+    static int checks;
+    static void check(boolean ok,String label){if(!ok)throw new AssertionError(label);checks++;}
+    public static void main(String[] args)throws Exception {
+        MainActivity a=new MainActivity();GateQueue queue=HdArtworkFlow.queue;
+        AtomicBoolean producerDone=new AtomicBoolean(),primaryDelivered=new AtomicBoolean(),childDelivered=new AtomicBoolean(),settled=new AtomicBoolean();
+        AtomicReference<Throwable> error=new AtomicReference<>();
+        HdArtworkFlow.HD_POOL.allowCoreThreadTimeOut(true);HdArtworkFlow.HD_POOL.prestartAllCoreThreads();
+        try {
+            HdArtworkFlow.HD_POOL.execute(()->{producerDone.set(true);a.ui.post(()->{
+                primaryDelivered.set(true);HdArtworkFlow.HD_POOL.execute(()->a.ui.post(()->childDelivered.set(true)));
+            });});
+            check(queue.reserved.await(3,TimeUnit.SECONDS),"task reserved before pool marks worker active");
+            check(HdArtworkFlow.HD_POOL.getActiveCount()==0&&HdArtworkFlow.HD_POOL.getQueue().isEmpty(),"old idle snapshot is true while reserved work has not run");
+            check(!producerDone.get(),"reservation gap is real, not a fabricated completed task");
+            if(args.length>0) {
+                settle(a);
+                check(producerDone.get(),"settlement must not return before reserved producer completes");
+                throw new AssertionError("old settling unexpectedly met the new contract");
+            }
+            Thread thread=new Thread(()->{try{settle(a);settled.set(true);}catch(Throwable failure){error.set(failure);}},"fixture-settler");thread.setDaemon(true);thread.start();
+            check(queue.fenceOffered.await(3,TimeUnit.SECONDS),"actual settling method queues an ordered executor fence");
+            check(!settled.get(),"settling cannot return while producer remains reserved");
+            queue.release.countDown();thread.join(4000);
+            check(!thread.isAlive()&&error.get()==null&&settled.get(),"actual settling terminates after owned executor work");
+            check(producerDone.get()&&primaryDelivered.get(),"producer and primary UI delivery complete before settlement");
+            check(childDelivered.get(),"UI-enqueued follow-up work is fenced and consumed too");
+            check(a.ui.pending.isEmpty()&&HdArtworkFlow.HD_POOL.getQueue().isEmpty(),"no pending queue or UI callback is hidden by snapshot timing");
+            System.out.println("ALL PASS HdFixtureQuiescenceChecks: "+checks+"; actual fixture methods and JDK executor only, no TV claim");
+        } finally {queue.release.countDown();HdArtworkFlow.HD_POOL.shutdownNow();}
+    }
+}
+final class GateQueue extends LinkedBlockingQueue<Runnable> {
+    final CountDownLatch reserved=new CountDownLatch(1),release=new CountDownLatch(1),fenceOffered=new CountDownLatch(1);
+    final AtomicBoolean once=new AtomicBoolean(true);final AtomicInteger offers=new AtomicInteger();
+    @Override public boolean offer(Runnable r){boolean result=super.offer(r);if(result&&offers.incrementAndGet()>=2)fenceOffered.countDown();return result;}
+    @Override public Runnable poll(long time,TimeUnit unit)throws InterruptedException {
+        Runnable r=super.poll(time,unit);
+        if(r!=null&&once.compareAndSet(true,false)){reserved.countDown();release.await();}
+        return r;
+    }
+}
+final class HdArtworkFlow {
+    static final GateQueue queue=new GateQueue();
+    static final ThreadPoolExecutor HD_POOL=new ThreadPoolExecutor(1,1,30,TimeUnit.SECONDS,queue,r->{Thread t=new Thread(r,"controlled-hd-worker");t.setDaemon(true);return t;});
+}
+final class ArtworkTasks {static int flights(){return 0;}}
+final class Jobs {int listeners(){return 0;}int pendingUi(){return 0;}}
+final class MainActivity {final Ui ui=new Ui();final Jobs artworkJobs=new Jobs();}
+final class MetadataUiScope {interface Ui {boolean post(Runnable r);void remove(Runnable r);}}
+@@ACTUAL_UI@@

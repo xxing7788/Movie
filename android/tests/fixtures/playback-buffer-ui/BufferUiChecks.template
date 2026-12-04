@@ -1,0 +1,37 @@
+package com.pilipala.marcomovie;
+import java.util.concurrent.Callable;
+class MoviePlayer {
+    boolean released; FakeExo exo = new FakeExo();
+    <T> T onMain(Callable<T> work) { try { return work.call(); } catch(Exception e) {throw new RuntimeException(e);} }
+    /* ACTUAL_BUFFER_METHOD */
+}
+class Player { static final int STATE_BUFFERING = 2; }
+class FakeExo { int state = 3; int getPlaybackState() {return state;} }
+class NativePlayer extends MoviePlayer { @Override public boolean isBuffering() {throw new AssertionError("native backend must not be polled as Exo");} }
+class PlaybackControls {
+    final Activity a = new Activity();
+    /* ACTUAL_UI_METHOD */
+}
+class Activity { boolean prepared,foreground=true,playing=true;MoviePlayer player=new MoviePlayer();Chrome playerChrome=new Chrome(); }
+class Chrome { boolean loading=true;int updates,status;void setLoading(boolean value){loading=value;updates++;}void setLoadingStatus(String headline,String sub){status++;} }
+public class BufferUiChecks {
+    static int checks;
+    static void check(boolean value,String message){if(!value)throw new AssertionError(message);checks++;}
+    public static void main(String[] args){
+        PlaybackControls c=new PlaybackControls();Activity a=c.a;
+        c.syncBufferingIndicator();check(a.playerChrome.updates==0&&a.playerChrome.loading,"initial resolution keeps its own loading indicator");
+        a.prepared=true;c.syncBufferingIndicator();check(!a.playerChrome.loading,"READY hides loading");
+        c.syncBufferingIndicator();check(a.playerChrome.updates==1,"unchanged tick does not redraw HDR overlay");
+        a.player.exo.state=2;c.syncBufferingIndicator();check(a.playerChrome.loading&&a.playerChrome.status==1,"ongoing real BUFFERING shows correct status");
+        c.syncBufferingIndicator();check(a.playerChrome.updates==2&&a.playerChrome.status==1,"repeated BUFFERING does not redraw overlay");
+        a.playing=false;c.syncBufferingIndicator();check(!a.playerChrome.loading,"user pause hides spinner instead of pretending to buffer");
+        a.playing=true;c.syncBufferingIndicator();check(a.playerChrome.loading,"intended playback while buffering shows spinner");
+        a.foreground=false;c.syncBufferingIndicator();check(!a.playerChrome.loading,"background playback does not show spinner");
+        a.foreground=true;a.player.exo.state=3;c.syncBufferingIndicator();check(!a.playerChrome.loading,"buffer recovery stays hidden");
+        a.player.released=true;a.player.exo.state=2;check(!a.player.isBuffering(),"released player is not buffering");
+        a.player.released=false;a.player.exo=null;check(!a.player.isBuffering(),"null backend is not buffering");
+        a.player=new NativePlayer();c.syncBufferingIndicator();check(!a.playerChrome.loading,"native backend is left untouched");
+        a.player=null;c.syncBufferingIndicator();a.playerChrome=null;c.syncBufferingIndicator();check(true,"detached/null controls are safe");
+        System.out.println("ALL PASS BufferUiChecks: "+checks+"; actual production methods with minimal doubles");
+    }
+}

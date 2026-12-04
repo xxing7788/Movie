@@ -1,0 +1,30 @@
+public String category(String categoryId, int page, Map<String, String> selections)
+            throws Exception {
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("type1", categoryId == null || categoryId.isEmpty() ? "1" : categoryId);
+        params.put("pageNum", String.valueOf(Math.max(1, page)));
+        params.put("pageSize", String.valueOf(PAGE_SIZE));
+        params.put("sort", "3");
+        if (selections != null) {
+            for (Map.Entry<String, String> entry : selections.entrySet()) {
+                String key = entry.getKey();
+                String value = entry.getValue();
+                if (value == null || value.isEmpty()) continue;
+                if ("genre".equals(key)) {
+                    /* 电影用题材文本，剧集/综艺/动漫用 FILTER_TYPE 的数字 id。 */
+                    if ("1".equals(categoryId)) params.put("v_class", value);
+                    else params.put("type", value);
+                } else if ("area".equals(key) || "year".equals(key)) {
+                    params.put(key, value);
+                }
+            }
+        }
+        JSONObject root = accountApi("/anonymous/video/list", params);
+        JSONObject data = root.optJSONObject("data");
+        JSONArray list = videos(data == null ? null : data.optJSONArray("list"));
+        JSONObject out = new JSONObject();
+        out.put("list", list);
+        out.put("page", Math.max(1, page));
+        out.put("pagecount", list.length() >= PAGE_SIZE ? page + 1 : Math.max(1, page));
+        return out.toString();
+    }

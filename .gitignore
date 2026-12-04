@@ -1,0 +1,35 @@
+android/build/
+android/private/
+tools/
+dist/
+__pycache__/
+*.pyc
+*.apk
+*.idsig
+
+# Local signing/account material and generated diagnostics never belong in Git.
+*.p12
+*.pfx
+*.jks
+*.keystore
+.env
+.env.*
+local.properties
+*.local.json
+*.local.env
+**/state/movie-private-keys.json
+**/state/.movie-private-*
+extensions/catpaw-service/state/
+*.log
+*.diff
+node_modules/
+.dart_tool/
+.gradle/
+Pods/
+.DS_Store
+
+# Earlier one-off maintenance/TV-control scripts remain locally for evidence.
+# Maintained build/test entry points live in scripts/ and android/tests/.
+/*.py
+/tmp-*.js
+/_netdisk_fix_backup_*/

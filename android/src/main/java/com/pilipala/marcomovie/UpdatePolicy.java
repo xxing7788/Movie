@@ -7,7 +7,7 @@ import java.net.URI;
 /** Public update metadata policy, also tested without Android. */
 final class UpdatePolicy {
     static final long MAX_APK = 128L * 1024 * 1024;
-    static final String REPOSITORY = "XingXing526225591/Movie";
+    static final String REPOSITORY = "xxing7788/Movie";
     static final String RELEASES = "https://github.com/" + REPOSITORY + "/releases/download/";
     static final String FEED =
             "https://raw.githubusercontent.com/" + REPOSITORY + "/main/updates/";

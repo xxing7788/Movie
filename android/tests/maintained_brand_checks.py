@@ -22,7 +22,7 @@ def check(ok, label):
 manifest = ET.parse(ROOT / 'android/src/main/AndroidManifest.xml').getroot()
 check(manifest.get('package') == 'com.pilipala.marcomovie', 'rename preserves application ID')
 check(manifest.find('application').get('{http://schemas.android.com/apk/res/android}label') == 'Movie', 'launcher display name')
-check(REPOSITORY == 'XingXing526225591/Movie', 'actual user-created repository')
+check(REPOSITORY == 'xxing7788/Movie', 'actual user-created repository')
 versions = json.loads((ROOT / 'android/edition-versions.json').read_text('utf-8'))
 for edition, previous in (('tv', 97), ('mobile', 98)):
     platform = 'android-' + edition

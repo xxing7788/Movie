@@ -1,13 +1,13 @@
-# MarcoMovie · 独立 Android 维护分支
+# Movie · 独立 Android 维护分支
 
-本分支由 XingXing526225591 维护，基于 Pilipala 原项目（保留原作者、GPL 和第三方声明），不是原作者官方发布。
+本分支由 xxing7788 维护，基于 Pilipala 原项目（保留原作者、GPL 和第三方声明），不是原作者官方发布。
 维护范围主要为原生 Android TV；共享 Android mobile 构建不等于已实机验收，其他平台源码保留原状。
-维护版下载与更新仅使用本仓库 [GitHub Releases](https://github.com/XingXing526225591/Movie/releases)，不安装原版或回退原镜像。
+维护版下载与更新仅使用本仓库 [GitHub Releases](https://github.com/xxing7788/Movie/releases)，不安装原版或回退原镜像。
 当前发布状态以实际 Release 为准，源码中的计划版本不表示已经发布。
 
 构建、签名隔离、更新链路与已知限制见 [GitHub 发布约定](docs/GITHUB_RELEASES.md) 和 [维护构建说明](docs/MAINTAINED_BUILDS.md)。
 相比原版，本分支累计修复播放器会话/快进重进、金牌登录与预取、猫源兼容及手动刷新、直播、历史合并、搜索相关性和遥控焦点等。
-间歇卡顿最近未复现，仍未宣称根治。原公开直播订阅快照及来源说明见发布文档，不包含用户私有账号或猫源服务程序。
+间歇卡顿最近未复现，仍未宣称根治。原公开直播订阅快照及来源说明见发布文档，不包含用户私有账号、订阅或密钥。作者授权的去私钥服务组件见 `extensions/catpaw-service/`，当前 APK 尚未内嵌该组件。
 
 以下保留原项目介绍，跨平台能力和原版版本信息不代表本维护分支的验收范围。
 

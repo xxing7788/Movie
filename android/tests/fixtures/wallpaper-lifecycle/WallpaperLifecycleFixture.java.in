@@ -1,0 +1,107 @@
+import java.io.*;
+import java.util.*;
+
+/** Entire actual Atmosphere class. Android graphics/file decoding is a declared fixture boundary. */
+public final class WallpaperLifecycleFixture {
+    static class Context {}
+    static class View {
+        int attaches, detaches, invalidates;
+        View(Context c) {}
+        protected void onAttachedToWindow() {attaches++;}
+        protected void onDetachedFromWindow() {detaches++;}
+        protected void onDraw(Canvas c) {}
+        int getWidth() {return 1920;}
+        int getHeight() {return 1080;}
+        void invalidate() {invalidates++;}
+    }
+    static class MainActivity extends Context {
+        static final int DARK=0xff000000;
+        final File files;
+        final PrefsStore prefs=new PrefsStore();
+        boolean tv=true;
+        int mode=Prefs.BG_MODE_WALLPAPER;
+        MainActivity(File files) {this.files=files;}
+        boolean isTvDevice() {return tv;}
+        File getFilesDir() {return files;}
+    }
+    static class PrefsStore {
+        final Map<String,Object> values=new HashMap<>();
+        boolean getBoolean(String key, boolean fallback) {return values.containsKey(key)?(Boolean)values.get(key):fallback;}
+        int getInt(String key, int fallback) {return values.containsKey(key)?(Integer)values.get(key):fallback;}
+    }
+    static class Prefs {
+        static final int BG_MODE_WALLPAPER=1;
+        static final String WALLPAPER_ENABLED="enabled", WALLPAPER_DIM="dim";
+        static int clampWallpaperDim(int value) {return Math.max(0,Math.min(100,value));}
+    }
+    static class HomeAmbient {static int effectiveBgMode(MainActivity a) {return a.mode;}}
+    static class Paint {Paint(int flags) {}}
+    static class RectF {RectF(float l,float t,float r,float b) {}}
+    static class Color {static int argb(int a,int r,int g,int b) {return a<<24|r<<16|g<<8|b;}}
+    static class Canvas {
+        int bitmapDraws;
+        void drawColor(int color) {}
+        void drawBitmap(Bitmap b,Object source,RectF rect,Paint paint) {bitmapDraws++;}
+    }
+    static class Bitmap {
+        enum Config {RGB_565}
+        boolean recycled;
+        final int width,height;
+        Bitmap(int w,int h) {width=w;height=h;}
+        boolean isRecycled() {return recycled;}
+        int getWidth() {return width;}
+        int getHeight() {return height;}
+    }
+    static class BitmapFactory {
+        static int decodes,bounds;
+        static boolean broken;
+        static class Options {boolean inJustDecodeBounds;int outWidth,outHeight,inSampleSize=1;Bitmap.Config inPreferredConfig;}
+        static Bitmap decodeFile(String path,Options opts) {
+            if (broken) throw new IllegalStateException("synthetic decoding failure");
+            if(opts.inJustDecodeBounds) {bounds++;opts.outWidth=3840;opts.outHeight=2160;return null;}
+            decodes++;return new Bitmap(3840/opts.inSampleSize,2160/opts.inSampleSize);
+        }
+    }
+    @@ACTUAL_ATMOSPHERE_CLASS@@
+    static int checks;
+    static void check(boolean ok,String label) {if(!ok)throw new AssertionError(label);checks++;}
+    static MainActivity activity(File root,boolean tv) throws Exception {
+        File dir=new File(root,"owned-"+UUID.randomUUID());if(!dir.mkdir())throw new IOException("fixture directory creation failed");
+        File wallpaper=new File(dir,"wallpaper.jpg");if(!wallpaper.createNewFile())throw new IOException("fixture file creation failed");
+        MainActivity a=new MainActivity(dir);a.tv=tv;a.prefs.values.put(Prefs.WALLPAPER_ENABLED,true);return a;
+    }
+    static void basic(File root) throws Exception {
+        MainActivity a=activity(root,true);Atmosphere v=new Atmosphere(a);int loaded=BitmapFactory.decodes;
+        check(v.wallpaper!=null,"constructor loads selected fixture wallpaper");
+        v.onAttachedToWindow();check(BitmapFactory.decodes==loaded,"initial attachment does not decode an already valid wallpaper twice");
+        Canvas initial=new Canvas();v.onDraw(initial);check(initial.bitmapDraws==1,"initial actual draw uses wallpaper");
+        Bitmap previous=v.wallpaper;v.onDetachedFromWindow();check(v.wallpaper==null,"detach still releases bitmap reference");
+        v.onAttachedToWindow();check(v.wallpaper!=null&&!v.wallpaper.isRecycled(),"retained view must restore wallpaper after detach and reattach");
+        Canvas returned=new Canvas();v.onDraw(returned);check(returned.bitmapDraws==1,"returned actual view draws wallpaper again");
+        check(!previous.recycled,"detach does not recycle a bitmap still potentially used by a display list");
+        for(int i=0;i<10;i++) {int before=BitmapFactory.decodes;v.onDetachedFromWindow();v.onAttachedToWindow();check(v.wallpaper!=null&&BitmapFactory.decodes==before+1,"each reattachment reloads exactly once");}
+        check(v.attaches==12&&v.detaches==11,"both platform superclass lifecycle hooks remain called");
+    }
+    static void recycled(File root) throws Exception {
+        Atmosphere v=new Atmosphere(activity(root,true));v.wallpaper.recycled=true;v.onAttachedToWindow();
+        check(v.wallpaper!=null&&!v.wallpaper.isRecycled(),"attachment must replace an invalid recycled wallpaper reference");
+    }
+    public static void main(String[] args) throws Exception {
+        File root=new File(args[0]);
+        if(args.length>1) {if("reattach".equals(args[1]))basic(root);else recycled(root);return;}
+        basic(root);recycled(root);
+        for(boolean tv:new boolean[]{true,false}) {
+            MainActivity a=activity(root,tv);Atmosphere v=new Atmosphere(a);v.onAttachedToWindow();v.onDetachedFromWindow();
+            if(tv)a.mode=0;else a.prefs.values.put(Prefs.WALLPAPER_ENABLED,false);
+            int before=BitmapFactory.decodes;v.onAttachedToWindow();check(v.wallpaper==null&&BitmapFactory.decodes==before,"disabled wallpaper is not resurrected on return");
+            v.onDetachedFromWindow();if(tv)a.mode=Prefs.BG_MODE_WALLPAPER;else a.prefs.values.put(Prefs.WALLPAPER_ENABLED,true);
+            v.onAttachedToWindow();check(v.wallpaper!=null,"currently enabled TV/mobile wallpaper is reloaded");
+            v.onDetachedFromWindow();check(new File(a.files,"wallpaper.jpg").delete(),"only the owned empty fixture file can be removed");
+            before=BitmapFactory.decodes;v.onAttachedToWindow();check(v.wallpaper==null&&BitmapFactory.decodes==before,"missing wallpaper never falls back to stale content");
+        }
+        MainActivity a=activity(root,true);Atmosphere v=new Atmosphere(a);v.onDetachedFromWindow();BitmapFactory.broken=true;
+        v.onAttachedToWindow();check(v.wallpaper==null,"corrupt wallpaper remains nonfatal and does not preserve stale bitmap");
+        BitmapFactory.broken=false;v.onDetachedFromWindow();v.onAttachedToWindow();check(v.wallpaper!=null,"later attachment can recover after decoding failure");
+        System.out.println("ALL PASS WallpaperLifecycleFlowChecks: "+checks+"; actual class, fixture graphics/decoder, not Android/TV proof");
+    }
+}

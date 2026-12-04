@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "original_program_sha256": "6f3bd65d6ad7ef9c8fa71ce2251b885c298a50e547090743988d3b12c572d921",
+  "program_sha256": "1e0ccd6a3594fd4bcafc8bcccdc152fc2f9a87ff21d973db33905d11e400230f",
+  "bytes": 6665411,
+  "key_slot": "response-envelope-v1",
+  "public_key_fingerprint_sha256": "bd76fabf3067a0f92e205e4203783c4b4fa48766c12932baa3194eeac49435ce",
+  "helper_sha256": "6d71eb57c8f1094c340890572f71367f01b92aa1c6b1544e5bb1997b46bf703a",
+  "private_key_value_included": false,
+  "key_access": "lazy_bundle_private_configuration",
+  "legacy_migration": "exact_same_parent_predecessor_hash_and_public_key_fingerprint_only",
+  "imported_program_executed": false,
+  "non_key_business_bytes_preserved": true,
+  "patch_count": 3
+}

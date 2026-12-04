@@ -1,0 +1,72 @@
+package com.pilipala.marcomovie;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+
+/** Actual consumer/lookup methods with fake bitmap transforms and public sources.
+ * This exercises ownership/order, NOT Android bitmap pixels or live provider ranking. */
+final class HdArtworkFlow {
+    static final ThreadPoolExecutor HD_POOL=new ArtworkWorkScheduler(1,8,30,TimeUnit.SECONDS);
+    static final Object PREWARM_KEY=new Object(), PORTRAIT_KEY=new Object();
+    static final Map<String,Bitmap> WIDE_MEM_CACHE=new ConcurrentHashMap<>(),HERO_FEATHERED_CACHE=new ConcurrentHashMap<>(),PORTRAIT_HD_MEM_CACHE=new ConcurrentHashMap<>();
+    static final List<String> sourceOrder=Collections.synchronizedList(new ArrayList<>());
+    static volatile String available="W";
+    static volatile String heldLabel="";
+    static volatile CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(0);
+    static volatile CountDownLatch secondEntered=new CountDownLatch(1),secondRelease=new CountDownLatch(0);
+    final MainActivity a; final Backdrop backdrop=new Backdrop(); final ImageView image=new ImageView();
+    int revision,hdRevision; final Object softKey=new Object(),wideKey=new Object(),wideSoftKey=new Object();
+    String currentTitle="",currentAddress="",currentYear="",currentActor="",currentDirector="";
+    interface AmbientListener {void onAmbientChanged(int color);}
+    AmbientListener onAmbientChanged;
+    HdArtworkFlow(MainActivity a){this.a=a;}
+    void wide(Bitmap b){applyWideBitmap(b);}
+    void loadNew(String address,String title){load(address,title,"2026","actor","director",false,false);}
+    static void hold(String label){heldLabel=label;entered=new CountDownLatch(1);release=new CountDownLatch(1);}
+    static void maybeHold(String label){if(label.equals(heldLabel)){entered.countDown();for(;;)try{release.await();break;}catch(InterruptedException ignored){}}}
+    static Bitmap createSoftenedBitmap(Bitmap source,int w,int h,int passes,int radius){maybeHold(source.label);if(source.label.equals("new")){secondEntered.countDown();for(;;)try{secondRelease.await();break;}catch(InterruptedException ignored){}}return new Bitmap("soft:"+source.label,96);}
+    static Bitmap composeFeatheredHeroBitmap(Bitmap source,int w,int h){return new Bitmap("hero:"+source.label,960);}
+    static String normalizeTitleForBackdrop(String value){return value==null?"":value.trim();}
+    static String normalizeForStrictCompare(String value){return value==null?"":value.toLowerCase(Locale.ROOT);}
+    static String extractFourDigitYear(String value){return value==null?"":value;}
+    static byte[] downloadImageBytes(String url,int timeout){sourceOrder.add("download:"+url);byte[] data=new byte[13000];data[0]=(byte)url.charAt(0);return data;}
+    static Bitmap decodeWideBytes(byte[] bytes){return bytes==null?null:new Bitmap(Character.toString((char)bytes[0]),1280);}
+    static Bitmap decodePortraitHdBytes(byte[] bytes){return bytes==null?null:new Bitmap(Character.toString((char)bytes[0]),720);}
+    static byte[] readFileBytes(File f){return null;}
+    static void writeFileBytesAtomically(File f,byte[] data){}
+    static void collectVerifiedDoubanOfficialLandscape(String t,String y,String actor,String director,boolean tv,Set<String> out){sourceOrder.add("W/R");maybeHold(t);if(available.equals("W"))out.add("W-fixture");}
+    static void collectVerifiedBilibiliHorizontalCovers(String t,String y,Set<String> out){sourceOrder.add("B");if(available.equals("B"))out.add("B-fixture");}
+    static void collectVerifiedDoubanStillsFallback(String t,String y,boolean tv,Set<String> out){sourceOrder.add("S");if(available.equals("S"))out.add("S-fixture");}
+    static void collectVerifiedDoubanPosters(String t,String y,String actor,String director,Set<String> out){sourceOrder.add("portrait");maybeHold(t);out.add("P-fixture");}
+    static void collectVerifiedBilibiliVerticalCovers(String t,String y,Set<String> out){sourceOrder.add("vertical");}
+    interface HeroColorsCallback {void onHeroColors(int c0,int c1);}
+    /* ACTUAL_METHODS */
+}
+final class Bitmap {final String label;final int width;boolean recycled;Bitmap(String l,int w){label=l;width=w;}boolean isRecycled(){return recycled;}int getWidth(){return width;}}
+class ImageView {Object tag;Bitmap bitmap;void setTag(Object t){tag=t;}void setImageBitmap(Bitmap b){bitmap=b;}}
+final class Backdrop {Bitmap rawBitmap,bitmap,wideBitmap,wideBlurredBitmap;int ambientColor;void invalidate(){}}
+final class MobileDetailScreen {static int extractAmbientColor(Bitmap b,int fallback){return b.label.hashCode();}}
+final class HomeAmbient {static int sample(Bitmap b,int x){return b.label.hashCode()+x;}static int harmonizeSecondary(int c,int b){return b;}}
+final class Cms {static boolean isHttp(String s){return s!=null&&s.startsWith("http");}static final class Video {String title="",year="2026",actor="a",director="d",poster="",tag="电影";}}
+final class ImageLoader {static void cancel(MainActivity a){}static String upgradePosterUrl(String s,boolean detail){return s+"-upgrade";}}
+final class MainActivity {
+    interface Done<T>{void accept(T value)throws Exception;}
+    int generation=1;boolean finishing,destroyed;final Ui ui=new Ui();
+    final MetadataUiScope metadataUi=new MetadataUiScope(ui,g->g==generation&&!finishing&&!destroyed);
+    final ArtworkTasks artworkJobs=new ArtworkTasks(ui,g->g==generation&&!finishing&&!destroyed);
+    final List<Future<?>> pageRequests=new ArrayList<>();
+    final ThreadPoolExecutor worker=new ArtworkWorkScheduler(1,1,30,TimeUnit.SECONDS),details=new ArtworkWorkScheduler(1,1,30,TimeUnit.SECONDS);
+    File getCacheDir(){return new File(System.getProperty("java.io.tmpdir"));}
+    boolean isFinishing(){return finishing;} boolean isDestroyed(){return destroyed;}
+    void poster(String address,ImageView view,boolean detail){}
+    /* ACTUAL_CANCEL_ARTWORK */
+    /* ACTUAL_CANCEL_PAGES */
+}
+final class Ui implements MetadataUiScope.Ui {
+    final List<Runnable> pending=new ArrayList<>();
+    public synchronized boolean post(Runnable r){pending.add(r);return true;}
+    public synchronized void remove(Runnable r){pending.remove(r);}
+    synchronized int size(){return pending.size();}
+    int drain(){int count=0;for(;;){Runnable r;synchronized(this){if(pending.isEmpty())return count;r=pending.remove(0);}r.run();count++;}}
+}

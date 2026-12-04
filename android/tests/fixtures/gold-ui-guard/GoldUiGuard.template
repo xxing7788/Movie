@@ -1,0 +1,13 @@
+package com.pilipala.marcomovie;
+final class GoldLoginServer {
+    /* ACTUAL_SHOW_PREFIX */
+        a.opened++;
+    }
+}
+final class MainActivity {
+    boolean finishing, destroyed, switchingPrivacy, foreground = true;
+    int opened, attached; GoldAccountRepository.Binding goldAccountBinding;
+    boolean isFinishing() { return finishing; } boolean isDestroyed() { return destroyed; }
+}
+final class GoldAccountRepository { static final class Binding { } }
+final class GoldEngine { static void attach(MainActivity a) { a.attached++; a.goldAccountBinding = new GoldAccountRepository.Binding(); } }

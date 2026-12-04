@@ -1,0 +1,72 @@
+package com.pilipala.marcomovie;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+import java.net.URLEncoder;
+import org.json.*;
+final class MetadataFlow {
+    static final ThreadPoolExecutor RATING_POOL=new MetadataWorkScheduler(1,1,30,TimeUnit.SECONDS);
+    /* ACTUAL_FLIGHT_FIELDS */
+    static final Map<String,Ratings> MEDIA_RATINGS_CACHE=new ConcurrentHashMap<>();
+    static final Map<String,SubjectDetails> SUBJECT_DETAILS_CACHE=new ConcurrentHashMap<>();
+    static final Map<String,Double> DOUBAN_RATING_CACHE=new ConcurrentHashMap<>();
+    static final Map<String,Integer> RT_RATING_CACHE=new ConcurrentHashMap<>();
+    static volatile CountDownLatch lookupEntered=new CountDownLatch(1),lookupRelease=new CountDownLatch(1),firstUiPosted=new CountDownLatch(1);
+    static final AtomicInteger lookups=new AtomicInteger();static volatile int immediateRt=-1;static volatile boolean legacyJoin;
+    static final class Ratings {final double douban;final int rtPercent;final long fetchedAtMs;
+        Ratings(double db,int rt,long at){douban=db;rtPercent=rt;fetchedAtMs=at;}}
+    static final class SubjectDetails {
+        String year="2026",countries="fixture",intro="synthetic",posterUrl="";
+        int episodesCount=12;double doubanScore=8.4;int rtPercent=91;
+        List<Object> cast=Collections.emptyList();long fetchedAtMs=System.currentTimeMillis();
+    }
+    static final class DoubanCandidate {String id="synthetic",subTitle="English";boolean isTv;double rating=8.4;}
+    static String normalizeTitleForBackdrop(String value){return value==null?"":value.trim();}
+    static String normalizeForStrictCompare(String value){return value.toLowerCase(Locale.ROOT);}
+    static String extractFourDigitYear(String value){return value==null?"":value;}
+    static int parseYearInt(String value){try{return Integer.parseInt(value);}catch(Exception e){return 0;}}
+    static Ratings extractImmediateRatings(Cms.Video value){return new Ratings(0,immediateRt,0);}
+    static List<DoubanCandidate> findVerifiedDoubanSubjects(String title,String year){lookups.incrementAndGet();lookupEntered.countDown();
+        for(;;)try{lookupRelease.await();break;}catch(InterruptedException ignored){}return Collections.singletonList(new DoubanCandidate());}
+    static String fetchDoubanRexxarJson(String kind,String id,int timeout){return "{}";}
+    static int extractRtPercentFromText(String value){return -1;}
+    static String httpGetText(String url,String ref,boolean mobile,int timeout){return "{}";}
+    static double extractDoubanScoreFromBingHtml(String html,String title,int year){return 0;}
+    static int fetchVerifiedRtPercent(String title,String english,int year){return 91;}
+    static SubjectDetails parseDoubanSubjectJson(String subject,String credits){return new SubjectDetails();}
+    /* ACTUAL_RATINGS */
+    /* ACTUAL_SUBJECT */
+    static int flights(){return INFLIGHT_RATINGS.size()+INFLIGHT_SUBJECT_DETAILS.size();}
+    static int ratingListeners(){/* ACTUAL_LISTENER_COUNT */}
+}
+final class LegacyFlightMap<T> extends ConcurrentHashMap<String,CopyOnWriteArrayList<MainActivity.Done<T>>> {
+    @Override public CopyOnWriteArrayList<MainActivity.Done<T>> putIfAbsent(String key,CopyOnWriteArrayList<MainActivity.Done<T>> value){
+        CopyOnWriteArrayList<MainActivity.Done<T>> existing=super.putIfAbsent(key,value);
+        // Pause after the real atomic map operation but before the caller's
+        // later list.add: this is a legal finish/join scheduling interleaving.
+        if(existing!=null&&MetadataFlow.legacyJoin){MetadataFlow.lookupRelease.countDown();try{MetadataFlow.firstUiPosted.await(2,TimeUnit.SECONDS);}catch(InterruptedException ignored){}}
+        return existing;
+    }
+}
+final class MainActivity {
+    interface Done<T>{void accept(T value)throws Exception;}
+    int generation=1;boolean finishing,destroyed;
+    final Ui ui=new Ui();final MetadataUiScope metadataUi=new MetadataUiScope(ui,g->g==generation&&!finishing&&!destroyed);
+    final ArtworkTasks artworkJobs=new ArtworkTasks(ui,g->g==generation&&!finishing&&!destroyed);
+    final List<Future<?>> pageRequests=new ArrayList<>();
+    final ThreadPoolExecutor worker=new MetadataWorkScheduler(1,1,30,TimeUnit.SECONDS),details=new MetadataWorkScheduler(1,1,30,TimeUnit.SECONDS);
+    boolean isFinishing(){return finishing;}boolean isDestroyed(){return destroyed;}
+    /* ACTUAL_CANCEL_ARTWORK */
+    /* ACTUAL_CANCEL_PAGES */
+}
+final class Ui implements MetadataUiScope.Ui {
+    final List<Runnable> jobs=new ArrayList<>();
+    public synchronized boolean post(Runnable r){jobs.add(r);MetadataFlow.firstUiPosted.countDown();return true;}
+    public synchronized void remove(Runnable r){jobs.remove(r);}
+    void drain(){for(;;){Runnable r;synchronized(this){if(jobs.isEmpty())return;r=jobs.remove(0);}r.run();}}
+}
+final class ImageLoader {static void cancel(MainActivity a){}}
+final class Cms {
+    static final class Video {String title,year="2026",poster="";final List<Line> lines=new ArrayList<>();}
+    static final class Line {final List<Object> episodes=new ArrayList<>();}
+}

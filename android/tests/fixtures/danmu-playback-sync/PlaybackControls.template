@@ -1,0 +1,20 @@
+package com.pilipala.marcomovie;
+/** Minimal doubles; the synchronization method is extracted from real production code at test time. */
+final class PlaybackControls {
+    final Activity a=new Activity();final Danmaku danmaku=new Danmaku();
+    Cache danmuSegmentCache=new Cache();boolean lastDanmuTvSeeking,lastDanmuPlaying;float lastDanmuSpeed=1;
+    int reconciles,seeksStarted,seeksSettled,speedChanges;
+    void reconcileDetachedSegmentedDanmuSession(){reconciles++;}
+    void onDanmuSeekInitiated(){seeksStarted++;}
+    void onDanmuSeekSettled(long pos){seeksSettled++;}
+    void onDanmuPlaySpeedChanged(float speed){lastDanmuSpeed=speed;speedChanges++;}
+    /* ACTUAL_SYNC_METHOD */
+    static class Activity {Player player=new Player();boolean prepared=true,playing=true,tv;Gesture seekGesture=new Gesture();boolean isTvDevice(){return tv;}}
+    static class Gesture {boolean active;}
+    static class Player {boolean playing=true;float speed=1;int position=10000;boolean isPlaying(){return playing;}float getSpeed(){return speed;}int getCurrentPosition(){return position;}}
+    static class Danmaku {boolean closed,enabled=true,cache=true,animationScheduled;int invalidations;
+        boolean hasSegmentCache(){return cache;}void invalidate(){invalidations++;animationScheduled=true;}
+        void draw(boolean actualPlaying){animationScheduled=actualPlaying;}
+    }
+    static class Cache {int ticks;boolean playing;void onPlaybackTick(long position,boolean actual){ticks++;playing=actual;}}
+}

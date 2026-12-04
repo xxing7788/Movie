@@ -1,0 +1,25 @@
+name: Android offline full-function gate
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-pinned-build:
+    # Opt-in pre-provisioned runner only: no actions/checkout, remote downloads,
+    # pull_request execution, key upload or automatic television installation.
+    runs-on: [self-hosted, Windows, marcomovie-offline]
+    steps:
+      - name: Verify prepared worktree and run the same local pipeline
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($name in @('MARCOMOVIE_CI_WORKTREE','MARCOMOVIE_CI_PYTHON','MARCOMOVIE_CI_CONFIG')) {
+            if (-not [Environment]::GetEnvironmentVariable($name)) { throw "Runner variable missing: $name" }
+          }
+          Set-Location -LiteralPath $env:MARCOMOVIE_CI_WORKTREE
+          $head = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $head.Trim() -ne $env:GITHUB_SHA) { throw 'Prepared worktree does not match workflow commit' }
+          $dirty = git status --porcelain
+          if ($LASTEXITCODE -ne 0 -or $dirty) { throw 'Prepared worktree must be clean' }
+          & $env:MARCOMOVIE_CI_PYTHON -X utf8 scripts/android_pipeline.py --config $env:MARCOMOVIE_CI_CONFIG
+          if ($LASTEXITCODE -ne 0) { throw 'Android pipeline failed; inspect local runner logs' }

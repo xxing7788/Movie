@@ -1,0 +1,19 @@
+package com.pilipala.emby;
+import android.app.*;
+import android.content.SharedPreferences;
+import android.widget.*;
+import java.io.IOException;
+import java.util.UUID;
+import org.json.*;
+public class EmbyAccounts {
+    public interface OnConnected{void save(JSONObject site)throws Exception;}
+    public static void connect(final Activity a,final OnConnected callback){connect(a,callback,null);}
+    public static void connect(final Activity a,final OnConnected callback,final AccountTask.Guard context){
+        final Dialog dlg=new Dialog(a);
+        final Button submit=new Button();
+        final EditText server=new EditText("http://127.0.0.1/never-contacted"),user=new EditText("user"),pass=new EditText("fake-password");
+        final TextView status=new TextView();
+        com.pilipala.marcomovie.AccountDialogFlowChecks.embyControls(dlg,submit,status,pass);
+/* ACTUAL_EMBY_TAIL */
+/* ACTUAL_EMBY_RESULT */
+}

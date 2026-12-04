@@ -1,0 +1,72 @@
+static final class Atmosphere extends View {
+        final MainActivity a;
+        final Paint paint = new Paint(3);
+        Bitmap wallpaper;
+
+        Atmosphere(Context c) {
+            super(c);
+            a = (MainActivity) c;
+            reloadWallpaper();
+        }
+
+        void reloadWallpaper() {
+            wallpaper = null;
+            boolean showWallpaper =
+                    a.isTvDevice()
+                            ? HomeAmbient.effectiveBgMode(a) == Prefs.BG_MODE_WALLPAPER
+                            : a.prefs.getBoolean(Prefs.WALLPAPER_ENABLED, false);
+            if (showWallpaper) {
+                File f = new File(a.getFilesDir(), "wallpaper.jpg");
+                if (f.exists()) {
+                    try {
+                        BitmapFactory.Options bounds = new BitmapFactory.Options();
+                        bounds.inJustDecodeBounds = true;
+                        BitmapFactory.decodeFile(f.getAbsolutePath(), bounds);
+                        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                            BitmapFactory.Options opts = new BitmapFactory.Options();
+                            int sample = 1;
+                            while ((bounds.outWidth / (sample * 2)) >= 1280
+                                    && (bounds.outHeight / (sample * 2)) >= 720) {
+                                sample *= 2;
+                            }
+                            opts.inSampleSize = sample;
+                            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+                            wallpaper = BitmapFactory.decodeFile(f.getAbsolutePath(), opts);
+                        }
+                    } catch (Throwable ignored) {
+                        wallpaper = null;
+                    }
+                }
+            }
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            canvas.drawColor(MainActivity.DARK);
+            if (wallpaper != null && !wallpaper.isRecycled()) {
+                float scale =
+                        Math.max(
+                                (float) getWidth() / wallpaper.getWidth(),
+                                (float) getHeight() / wallpaper.getHeight());
+                float w = wallpaper.getWidth() * scale, h = wallpaper.getHeight() * scale;
+                canvas.drawBitmap(
+                        wallpaper,
+                        null,
+                        new RectF(
+                                (getWidth() - w) / 2,
+                                (getHeight() - h) / 2,
+                                (getWidth() + w) / 2,
+                                (getHeight() + h) / 2),
+                        paint);
+                int dim = Prefs.clampWallpaperDim(a.prefs.getInt(Prefs.WALLPAPER_DIM, 60));
+                canvas.drawColor(Color.argb(Math.round(255 * dim / 100f), 0, 0, 0));
+            }
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            super.onDetachedFromWindow();
+            wallpaper = null;
+        }
+    }

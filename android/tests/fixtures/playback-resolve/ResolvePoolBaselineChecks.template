@@ -1,0 +1,14 @@
+package com.pilipala.marcomovie;
+import java.util.concurrent.*;
+public final class ResolvePoolBaselineChecks {
+    /* ACTUAL_PREVIOUS_POOL */
+    public static void main(String[] args)throws Exception {
+        CountDownLatch entered=new CountDownLatch(13),release=new CountDownLatch(1);
+        try {
+            for(int i=0;i<13;i++)PLAYER_RESOLVE.execute(()->{entered.countDown();try{release.await();}catch(InterruptedException ignored){}});
+            entered.await(3,TimeUnit.SECONDS);
+            if(((ThreadPoolExecutor)PLAYER_RESOLVE).getLargestPoolSize()>4)
+                throw new AssertionError("playback resolution must not create unbounded plugin threads");
+        }finally{release.countDown();PLAYER_RESOLVE.shutdownNow();PLAYER_RESOLVE.awaitTermination(3,TimeUnit.SECONDS);}
+    }
+}

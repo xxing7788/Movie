@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "scope": "Full function TV ARM32 and existing dual-ABI mobile, no slimming. TV names match the known-good 30-library baseline; app-owned JNI is rebuilt, upstream inputs pinned separately.",
+  "native_names": [
+    "libavcodec.so",
+    "libavdevice.so",
+    "libavfilter.so",
+    "libavformat.so",
+    "libavutil.so",
+    "libc++_shared.so",
+    "libcrypto_chaquopy.so",
+    "libcrypto_python.so",
+    "libffmpegJNI.so",
+    "libgav1JNI.so",
+    "libijkffmpeg.so",
+    "libijksdl.so",
+    "libjlibtorrent-2.0.12.9.so",
+    "libmarco_node.so",
+    "libmarco_python.so",
+    "libmovie-quickjs-deadline.so",
+    "libmpv.so",
+    "libnode.so",
+    "libplayer.so",
+    "libpostproc.so",
+    "libpython3.11.so",
+    "libpython3.so",
+    "libquickjs-android-wrapper.so",
+    "libsqlite3_chaquopy.so",
+    "libsqlite3_python.so",
+    "libssl_chaquopy.so",
+    "libssl_python.so",
+    "libswresample.so",
+    "libswscale.so",
+    "libvpxV2JNI.so"
+  ],
+  "tv_abis": [
+    "armeabi-v7a"
+  ],
+  "mobile_abis": [
+    "armeabi-v7a",
+    "arm64-v8a"
+  ],
+  "tvbox_input_sha256": {
+    "android/tvbox-native/arm64-v8a/libijkffmpeg.so": "08d6214494a350518508653cce9b1fbe91f8044247774ed4c5c275ce2502d871",
+    "android/tvbox-native/arm64-v8a/libijksdl.so": "63da55470f5974e04be5cb3c2b4d96828c8f8b271bd868c98932676d0f35295e",
+    "android/tvbox-native/arm64-v8a/libplayer.so": "b9b6b297e25a77a52b95f11c5b12383b27cd965f54d4604aae4d31746a3f35fe",
+    "android/tvbox-native/armeabi-v7a/libijkffmpeg.so": "668e5916dbf2a5880f5604c3a8b30783021b4d37adeaf67b95a38804ac13deab",
+    "android/tvbox-native/armeabi-v7a/libijksdl.so": "5f1d89e853f26aa91aa7d51616b423fac204fe5082099ca4bddde8b6a28a46eb",
+    "android/tvbox-native/armeabi-v7a/libplayer.so": "8295f39c76a04aed458dfc32147e6754d143a3702af96763b89837c747283c22"
+  },
+  "required_assets": [
+    "catpaw/host.cjs",
+    "catpaw/fetch.cjs",
+    "catpaw/fetch-LICENSE.txt",
+    "catpaw/node-mobile-LICENSE.txt",
+    "python-native/android_runner.py",
+    "python-native/base/spider.py",
+    "python-native/host.py",
+    "python-native/runtime-version.txt",
+    "python-native/stdlib-pyc.zip",
+    "python-native/site-packages.zip"
+  ],
+  "zip_members": {
+    "python-native/stdlib-pyc.zip": [
+      "os.pyc",
+      "json/__init__.pyc",
+      "ssl.pyc"
+    ],
+    "python-native/site-packages.zip": [
+      "requests/__init__.py",
+      "urllib3/__init__.py",
+      "certifi/cacert.pem",
+      "idna/__init__.py",
+      "charset_normalizer/__init__.py",
+      "soupsieve/__init__.py",
+      "pyaes/__init__.py"
+    ]
+  },
+  "source_assets": {
+    "live/user-tivi.txt": "shared/live/user-tivi.txt"
+  }
+}

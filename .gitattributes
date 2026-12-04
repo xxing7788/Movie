@@ -1,0 +1,2 @@
+# Preserve the reviewed source bytes. Do not silently rewrite mixed legacy EOLs.
+* -text

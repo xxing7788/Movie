@@ -1,0 +1,11 @@
+package com.pilipala.marcomovie;
+import java.io.*;import java.net.*;import java.nio.charset.StandardCharsets;
+final class MetadataHttpFlow {
+    static final String SESSION_DOUBAN_BID="synthetic-only";
+    /* ACTUAL_HTTP_HELPERS */
+    static String text(String url){return httpGetText(url,"synthetic-referer",false,2000);}
+    static byte[] image(String url){return downloadImageBytes(url,2000);}
+}
+final class ImageLoader {
+    static void applyArtworkHeaders(HttpURLConnection connection,String url,Object ignored){connection.setRequestProperty("X-Synthetic-Artwork","kept");}
+}

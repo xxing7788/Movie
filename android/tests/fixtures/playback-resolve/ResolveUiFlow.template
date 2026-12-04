@@ -1,0 +1,43 @@
+package com.pilipala.marcomovie;
+import java.util.*;
+import java.util.concurrent.*;
+final class ResolveUiFlow {
+    static ThreadPoolExecutor PLAYER_RESOLVE;
+    /* ACTUAL_SUBMIT */
+    /* ACTUAL_SHOW */
+    /* ACTUAL_CLEAR */
+    static void stopWeb(MainActivity a){a.webStops++;}
+    static void failInPlaceSwitch(MainActivity a,String text){a.errors++;a.lastError=text;}
+}
+final class MainActivity {
+    int generation=1,playbackResolveSerial,errors,cancels,webStops,toasts;
+    boolean finishing,destroyed,changingMiniEpisode;
+    PlaybackLoading playbackLoading;
+    Runnable playbackLoadingTimeout;
+    View playbackLoadingFocus;
+    final View focus=new View();
+    final ViewGroup root=new ViewGroup();
+    final Ui ui=new Ui();final Marker markerHost=new Marker();final Chrome playerChrome=new Chrome();
+    final Status playStatus=new Status();final List<Future<?>> pageRequests=new ArrayList<>();
+    String lastError="";
+    boolean isFinishing(){return finishing;}boolean isDestroyed(){return destroyed;}View getCurrentFocus(){return focus;}
+    void toast(String value){toasts++;lastError=value;}
+    void cancelPageRequests(){cancels++;for(Future<?> f:pageRequests)f.cancel(true);pageRequests.clear();}
+}
+class View {ViewGroup parent;int focuses;boolean attached=true;Object getParent(){return parent;}void requestFocus(){focuses++;}}
+class ViewGroup extends View {
+    final List<View> children=new ArrayList<>();
+    void addView(View view,Object layout){children.add(view);view.parent=this;}
+    void removeView(View view){children.remove(view);view.parent=null;}
+}
+final class FrameLayout {static final class LayoutParams {LayoutParams(int w,int h){}}}
+final class PlaybackLoading extends ViewGroup {PlaybackLoading(MainActivity a){}}
+final class Marker {int aborts;void abort(){aborts++;}}
+final class Chrome {boolean loading=true;int updates;void update(){updates++;}void setLoading(boolean value){loading=value;}}
+final class Status {String text="";void setText(String value){text=value;}}
+final class UiCompat {static boolean isAttached(View view){return view.attached;}}
+final class Ui {
+    final List<Runnable> delayed=new ArrayList<>();long delay;
+    boolean postDelayed(Runnable work,long value){delay=value;delayed.add(work);return true;}
+    void removeCallbacks(Runnable work){for(int i=delayed.size()-1;i>=0;i--)if(delayed.get(i)==work)delayed.remove(i);}
+}

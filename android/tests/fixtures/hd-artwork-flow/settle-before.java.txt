@@ -1,0 +1,1 @@
+static void settle(MainActivity a)throws Exception{await(()->HdArtworkFlow.HD_POOL.getActiveCount()==0&&HdArtworkFlow.HD_POOL.getQueue().isEmpty());a.ui.drain();}

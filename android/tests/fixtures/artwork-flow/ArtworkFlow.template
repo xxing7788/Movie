@@ -1,0 +1,58 @@
+package com.pilipala.marcomovie;
+import java.io.*;
+import java.net.*;
+import java.nio.file.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+
+final class ImageLoader {
+    /* BASELINE_FIELDS */
+    /* ACTUAL_CANCEL */
+    /* ACTUAL_POSTER */
+    /* ACTUAL_NORMALIZE */
+    /* ACTUAL_LOAD */
+    /* ACTUAL_DISK */
+    static void load(MainActivity a,String url,ImageView view){view.setTag(url);startPosterLoad(a,url,view,false,a.generation);}
+    static byte[] disk(MainActivity a,String url){return readDiskCachedPoster(a,url);}
+    static String upgradePosterUrl(String url,boolean detail){return url;}
+    static byte[] fetchPosterBytesWithFallback(MainActivity a,Cms.ImageRequest request,String raw,String target,boolean detail)throws Exception{
+        a.fetches.incrementAndGet();a.started.countDown();if(a.fetchGate!=null)a.fetchGate.await();
+        byte[] bytes=new byte[200];bytes[0]=(byte)a.identity;return bytes;
+    }
+}
+final class MainActivity implements AutoCloseable {
+    final int identity;final File cacheDir;
+    volatile int generation;volatile boolean finishing,destroyed;
+    final ThreadPoolExecutor artwork=new ThreadPoolExecutor(1,1,30,TimeUnit.SECONDS,new LinkedBlockingQueue<Runnable>(),r->{Thread t=new Thread(r,"artwork-fixture");t.setDaemon(true);return t;});
+    final List<Future<?>> artworkRequests=new ArrayList<>();
+    final ArtworkRequestRegistry<ImageView> artworkFlights=new ArtworkRequestRegistry<>();
+    final Map<String,Bitmap> images=new ConcurrentHashMap<>();final Ui ui=new Ui();
+    final AtomicInteger fetches=new AtomicInteger();final CountDownLatch started=new CountDownLatch(1);CountDownLatch fetchGate;
+    MainActivity(int identity)throws Exception{this.identity=identity;cacheDir=Files.createTempDirectory("artwork-flow").toFile();}
+    boolean isTvDevice(){return true;}boolean isFinishing(){return finishing;}boolean isDestroyed(){return destroyed;}
+    File getCacheDir(){return cacheDir;}
+    public void close(){if(fetchGate!=null)fetchGate.countDown();ImageLoader.cancel(this);artwork.shutdownNow();ui.drain();}
+}
+final class Ui {
+    final Queue<Runnable> jobs=new ConcurrentLinkedQueue<>();void post(Runnable r){jobs.add(r);}
+    void drain(){Runnable r;while((r=jobs.poll())!=null)r.run();}
+}
+final class ImageView {
+    enum ScaleType{CENTER_CROP}int width=100,height=150,applied;Object tag;Bitmap bitmap;
+    void setTag(Object value){tag=value;}Object getTag(){return tag;}int getWidth(){return width;}int getHeight(){return height;}
+    ScaleType getScaleType(){return ScaleType.CENTER_CROP;}void setImageBitmap(Bitmap value){bitmap=value;applied++;}
+}
+final class Bitmap {enum Config{RGB_565}boolean recycled;final int identity,sample;Bitmap(int identity,int sample){this.identity=identity;this.sample=sample;}int getWidth(){return 100;}int getHeight(){return 150;}boolean isRecycled(){return recycled;}void recycle(){recycled=true;}}
+final class BitmapFactory {
+    static class Options {boolean inJustDecodeBounds;int outWidth,outHeight,inSampleSize;Bitmap.Config inPreferredConfig;}
+    static Bitmap decodeByteArray(byte[] bytes,int offset,int length,Options options){
+        if(options.inJustDecodeBounds){options.outWidth=1280;options.outHeight=720;return null;}return new Bitmap(bytes[0],options.inSampleSize);
+    }
+}
+final class ImageDecodePolicy {
+    static int targetWidth(int value,boolean detail){return value;}static int targetHeight(int value,boolean detail){return value;}
+    static String cacheKey(String url,int w,int h,boolean crop,boolean detail){return url+"/"+w+"/"+h+"/"+crop+"/"+detail;}
+    static int sample(int w,int h,int target,int height,boolean crop,boolean detail){return target;}
+}
+final class Cms {static class ImageRequest{String url;Map<String,String> headers=new HashMap<>();ImageRequest(String url){this.url=url;}}static ImageRequest imageRequest(String url){return new ImageRequest(url);}static String normalizeHttp(String url){return url;}static boolean isHttp(String url){return url.startsWith("https://")||url.startsWith("http://");}}

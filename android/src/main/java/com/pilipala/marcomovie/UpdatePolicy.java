@@ -11,6 +11,7 @@ final class UpdatePolicy {
     static final String RELEASES = "https://github.com/" + REPOSITORY + "/releases/download/";
     static final String FEED =
             "https://raw.githubusercontent.com/" + REPOSITORY + "/main/updates/";
+    static final String API = "https://api.github.com/repos/" + REPOSITORY + "/";
 
     static String[] feeds(String channel) {
         return feeds(channel, false);
@@ -31,6 +32,84 @@ final class UpdatePolicy {
             throw new IllegalArgumentException("channel");
         String name = platform(mobile) + ("preview".equals(channel) ? "-preview" : "");
         return new String[] {FEED + name + ".json"};
+    }
+
+    static boolean feedUrl(String value) {
+        for (boolean mobile : new boolean[] {false, true})
+            for (String channel : new String[] {"stable", "preview"})
+                if (feeds(channel, mobile)[0].equals(value)) return true;
+        return false;
+    }
+
+    static String contentApi(String feed) {
+        if (!feedUrl(feed)) throw new IllegalArgumentException("Feed repository/edition");
+        return API + "contents/updates/" + feed.substring(FEED.length()) + "?ref=main";
+    }
+
+    static boolean contentApiUrl(String value) {
+        for (boolean mobile : new boolean[] {false, true})
+            for (String channel : new String[] {"stable", "preview"})
+                if (contentApi(feeds(channel, mobile)[0]).equals(value)) return true;
+        return false;
+    }
+
+    static final class ArtifactRoute {
+        final String tag, file;
+        final boolean preview;
+
+        ArtifactRoute(String tag, String file, boolean preview) {
+            this.tag = tag;
+            this.file = file;
+            this.preview = preview;
+        }
+    }
+
+    static ArtifactRoute artifactRoute(String canonical) {
+        if (!apkUrl(canonical)) throw new IllegalArgumentException("Artifact repository");
+        int slash = canonical.lastIndexOf('/');
+        if (slash < RELEASES.length()) throw new IllegalArgumentException("Artifact tag");
+        String file = canonical.substring(slash + 1);
+        String tag = canonical.substring(RELEASES.length(), slash);
+        for (boolean mobile : new boolean[] {false, true}) {
+            String suffix = "-" + platform(mobile) + ".apk";
+            if (!file.startsWith("Movie-") || !file.endsWith(suffix)
+                    || file.length() <= 6 + suffix.length()) continue;
+            String version = file.substring(6, file.length() - suffix.length());
+            if (version.length() > 48
+                    || !version.matches("[0-9]+\\.[0-9]+\\.[0-9]+(?:-[a-zA-Z0-9.]+)?")
+                    || !editionUrl(canonical, version, mobile)) continue;
+            return new ArtifactRoute(tag, file, tag.equals(platform(mobile) + "-v" + version + "-preview"));
+        }
+        throw new IllegalArgumentException("Artifact tag/name/edition");
+    }
+
+    static String releaseApi(String canonical) {
+        return API + "releases/tags/" + artifactRoute(canonical).tag;
+    }
+
+    static String assetApi(long id) {
+        if (id <= 0) throw new IllegalArgumentException("Asset ID");
+        return API + "releases/assets/" + id;
+    }
+
+    static boolean apiUrl(String value) {
+        if (contentApiUrl(value)) return true;
+        try {
+            URI u = new URI(value);
+            if (!"https".equals(u.getScheme()) || !"api.github.com".equals(u.getHost())
+                    || u.getUserInfo() != null || u.getPort() != -1 || u.getQuery() != null
+                    || u.getFragment() != null || !u.getRawPath().equals(u.getPath())
+                    || !value.startsWith(API)) return false;
+            String path = value.substring(API.length());
+            if (path.startsWith("releases/assets/")) {
+                String id = path.substring("releases/assets/".length());
+                return id.matches("[1-9][0-9]{0,18}") && Long.parseLong(id) > 0;
+            }
+            return path.matches("releases/tags/(android-tv|android-mobile)-v[0-9]+\\.[0-9]+\\.[0-9]+(?:-[a-zA-Z0-9.]+)?(?:-preview)?")
+                    && path.length() <= 100;
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     static boolean editionUrl(String url, String version, boolean mobile) {
@@ -95,9 +174,9 @@ final class UpdatePolicy {
                     && u.getFragment() == null
                     && !u.getPath().contains("..")
                     && u.getRawPath().equals(u.getPath())
-                    && (("raw.githubusercontent.com".equals(h)
-                                    && value.startsWith(FEED) && u.getQuery() == null)
+                    && (("raw.githubusercontent.com".equals(h) && feedUrl(value))
                             || ("github.com".equals(h) && apkUrl(value))
+                            || apiUrl(value)
                             || "release-assets.githubusercontent.com".equals(h)
                             || "objects.githubusercontent.com".equals(h));
         } catch (Exception e) {

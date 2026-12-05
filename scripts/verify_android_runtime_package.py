@@ -81,7 +81,10 @@ def main(args):
         raise ValueError('Native build evidence does not match this candidate and bridge source')
     outputs = json.loads(args.build_report.read_text(encoding='utf-8'))
     reports = []
-    for field in ('apk', 'mobile_apk'):
+    editions = outputs.get('editions', ['tv', 'mobile'] if 'mobile_apk' in outputs else ['tv'])
+    if editions not in (['tv'], ['tv', 'mobile']) or ('mobile_apk' in outputs) != ('mobile' in editions):
+        raise ValueError('Invalid Android edition scope')
+    for field in ('apk', 'mobile_apk') if 'mobile' in editions else ('apk',):
         name = outputs[field]
         if not isinstance(name, str) or Path(name).name != name or not name.endswith('.apk'):
             raise ValueError('Invalid APK filename in build report')

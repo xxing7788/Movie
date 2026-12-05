@@ -117,7 +117,7 @@ def _build_site_packages_zip(out_zip: Path) -> bytes:
     return out_zip.read_bytes()
 
 
-def build():
+def build(*, include_mobile=True):
     ndk = toolchain()
     clang = ndk / 'bin' / ('clang.exe' if os.name == 'nt' else 'clang')
     if not clang.exists():
@@ -135,6 +135,8 @@ def build():
 
     bridge_src = ROOT / 'android/src/main/cpp/python_bridge.c'
     for abi, (url, digest, triple) in TARGETS.items():
+        if abi != 'armeabi-v7a' and not include_mobile:
+            continue
         archive = _fetch_verified(CACHE / f'target-{PYTHON_VERSION}-{abi}.zip', url, digest)
         unpack = BUILD / 'unpack' / abi
         if unpack.exists():
@@ -199,7 +201,8 @@ def build():
 
         for name, data in abi_libs.items():
             key = f'lib/{abi}/{name}'
-            native_mobile[key] = data
+            if include_mobile:
+                native_mobile[key] = data
             if abi == 'armeabi-v7a':
                 native_tv[key] = data
 
@@ -220,7 +223,10 @@ def build():
 
     assets_tv = BUILD / 'assets-tv'
     assets_mobile = BUILD / 'assets-mobile'
-    for dst_root, abis in [(assets_tv, ['armeabi-v7a']), (assets_mobile, ['armeabi-v7a', 'arm64-v8a'])]:
+    asset_targets = [(assets_tv, ['armeabi-v7a'])]
+    if include_mobile:
+        asset_targets.append((assets_mobile, ['armeabi-v7a', 'arm64-v8a']))
+    for dst_root, abis in asset_targets:
         target_dir = dst_root / 'python-native'
         if target_dir.exists():
             if not target_dir.resolve().is_relative_to(BUILD.resolve()):

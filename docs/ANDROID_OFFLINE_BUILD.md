@@ -1,6 +1,6 @@
 # Android 全功能离线构建
 
-默认不下载，不安装电视，不删旧产物，不裁剪运行时。`build_android.py` 现在遇到 QuickJS/CatPaw/CPython 编译失败会直接失败，不能把降级包标为全功能成功。
+默认仅构建 TV APK，不下载、不安装电视、不删旧产物，不裁剪 TV 运行时。只有明确传入 `--include-mobile` 才追加手机 APK；TV-only 不编译手机专用 ARM64 JNI 或准备对应 Python 资源。`build_android.py` 现在遇到 QuickJS/CatPaw/CPython 编译失败会直接失败，不能把降级包标为全功能成功。
 
 ## 一次配置、本地与 CI 共用入口
 
@@ -34,7 +34,7 @@ python -X utf8 scripts/android_pipeline.py --config C:/private/build-with-new-ou
 
 `dependencies_root` 只读取已有 `tools/java-dependencies`、`tools/catpaw`、`tools/python-android`、`tools/android-35` 和 `android/tvbox-native`。NDK固定28.2.13676358，Java/原生上游输入各有固定摘要；NDK/JDK/SDK需由受信任本机工具安装提供。解压、JNI输出、AAR资源、类、DEX、临时文件和APK全部进入指定输出目录，不写入外部依赖缓存。源码树需包含 `android/source-resource-lock.json` 指定文件；其中26个PNG为从稳定APK恢复的有效PNG，并非声称找回了原始设计导出文件。
 
-完整构建保留TV ARM32的30个原生库，移动版保留既有双ABI；64位Node能力文件必须匹配实际打包的Node/JNI/C++摘要。这里不宣称所有第三方原生库支持16KB页，也不把完整构建当作真实设备解码验收。
+完整 TV 构建保留 ARM32 的 30 个原生库；显式构建的移动版保留既有双 ABI；64位Node能力文件必须匹配实际打包的Node/JNI/C++摘要。这里不宣称所有第三方原生库支持16KB页，也不把完整构建当作真实设备解码验收。
 
 完整入口强制离线。底层准备脚本如需联网，必须显式设置本次进程 `MARCOMOVIE_BUILD_ONLINE=1`；使用禁用继承代理的请求级opener、有限超时与字节预算、完整校验后原子写入，不自动代理兜底。缺缓存应先按既有下载规则准备，不要通过关闭摘要校验解决。
 

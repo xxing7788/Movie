@@ -34,6 +34,7 @@ def verify_arguments(config):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, required=True)
+    parser.add_argument('--include-mobile', action='store_true', help='Explicitly also build mobile (default: TV only)')
     parser.add_argument('--check-only', action='store_true')
     args = parser.parse_args()
     config = json.loads(args.config.read_text('utf-8-sig'))
@@ -62,6 +63,8 @@ def main():
     for key in ('jdk','sdk','ndk','dependencies_root'):
         full += ['--'+key.replace('_','-'), config[key]]
     full += ['--output', output/'full']
+    if args.include_mobile:
+        full.append('--include-mobile')
     run('preflight', [*full,'--check-only'], 180)
     if args.check_only:
         print('CHECK ONLY: no Java regression or build/install performed')

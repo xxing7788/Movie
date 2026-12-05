@@ -61,12 +61,15 @@ def preflight(args):
     url, digest = ASSETS['android']
     required(args.dependencies_root/'tools/catpaw'/url.rsplit('/', 1)[-1], digest)
     for abi, (_, digest, _) in TARGETS.items():
+        if abi != 'armeabi-v7a' and not args.include_mobile:
+            continue
         required(args.dependencies_root/'tools/python-android'/f'target-{PYTHON_VERSION}-{abi}.zip', digest)
     required(args.dependencies_root/'tools/python-android'/f'target-{PYTHON_VERSION}-stdlib-pyc.zip', STDLIB[1])
     for name, _, digest, _, _ in PURE_DEPS:
         required(args.dependencies_root/'tools/python-android/deps'/name, digest)
     for path, digest in contract(ROOT)['tvbox_input_sha256'].items():
-        required(args.dependencies_root/path, digest)
+        if args.include_mobile or not path.startswith('android/tvbox-native/arm64-v8a/'):
+            required(args.dependencies_root/path, digest)
     resources = json.loads((ROOT/'android/source-resource-lock.json').read_text('utf-8'))
     for path, digest in resources['files'].items():
         required(ROOT/path, digest)
@@ -78,6 +81,7 @@ def preflight(args):
         if os.environ.get(name):
             errors.append('Implicit runtime/toolchain override not accepted: '+name)
     return {'complete': all(c['ok'] for c in checks) and not errors, 'checks': checks, 'errors': errors,
+            'editions': ['tv', 'mobile'] if args.include_mobile else ['tv'],
             'offline': True, 'downloads': False, 'tv_or_adb_access': False}
 
 
@@ -88,6 +92,7 @@ def main():
     parser.add_argument('--verified', type=Path)
     parser.add_argument('--keystore', type=Path)
     parser.add_argument('--expected-signer-sha256')
+    parser.add_argument('--include-mobile', action='store_true', help='Explicitly also build mobile (default: TV only)')
     parser.add_argument('--check-only', action='store_true')
     args = parser.parse_args()
     for name in ('jdk', 'sdk', 'ndk', 'dependencies_root', 'output'):
@@ -126,7 +131,8 @@ def main():
                ANDROID_NDK_HOME=str(args.ndk), MARCOMOVIE_BUILD_ONLINE='0',
                MARCOMOVIE_DIST_OUTPUT=str(args.output/'dist'), MARCOMOVIE_RELEASE='1',
                MARCOMOVIE_SIGNING_KEY=str(args.keystore.resolve()),
-               MARCOMOVIE_EXPECTED_SIGNER_SHA256=args.expected_signer_sha256)
+               MARCOMOVIE_EXPECTED_SIGNER_SHA256=args.expected_signer_sha256,
+               MARCOMOVIE_INCLUDE_MOBILE='1' if args.include_mobile else '0')
     with (args.output/'build.log').open('w', encoding='utf-8') as log:
         process = subprocess.run([sys.executable, '-X', 'utf8', '-u', str(ROOT/'scripts/build_android.py')],
                                  cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=1800)
@@ -140,7 +146,10 @@ def main():
     result = json.loads((args.output/'build-validation.json').read_text('utf-8'))
     if result.get('build_identity') != identity:
         raise RuntimeError('Build identity changed during build; candidate must not be released')
-    for name in ('apk', 'mobile_apk'):
+    editions = ['tv', 'mobile'] if args.include_mobile else ['tv']
+    if result.get('editions') != editions or set(result.get('features', {})) != set(editions):
+        raise RuntimeError('Build edition does not match the requested scope')
+    for name in ('apk', 'mobile_apk') if args.include_mobile else ('apk',):
         with zipfile.ZipFile(args.output/'dist'/result[name]) as archive:
             if json.loads(archive.read('assets/build-identity.json')) != identity:
                 raise RuntimeError('Packaged source identity differs from verified build inputs')

@@ -30,7 +30,7 @@ def source_snapshot(root):
 
 
 def preflight(args):
-    from android_build_support import sha
+    from android_build_support import sha, requires_android_dependency
     from android_feature_gate import contract
     from build_python_android import TARGETS, STDLIB, PYTHON_VERSION, PURE_DEPS
     from prepare_catpaw_runtime import ASSETS
@@ -57,7 +57,8 @@ def preflight(args):
     required(args.dependencies_root/'tools/android-35/android.jar', JAR_SHA256)
     for manifest in ('dependencies.json', 'media-dependencies.json', 'torrent-dependencies.json', 'decoder-dependencies.json'):
         for item in json.loads((ROOT/'android'/manifest).read_text('utf-8')):
-            required(args.dependencies_root/'tools/java-dependencies'/item['url'].rsplit('/', 1)[-1], item['sha256'])
+            if requires_android_dependency(item, args.include_mobile):
+                required(args.dependencies_root/'tools/java-dependencies'/item['url'].rsplit('/', 1)[-1], item['sha256'])
     url, digest = ASSETS['android']
     required(args.dependencies_root/'tools/catpaw'/url.rsplit('/', 1)[-1], digest)
     for abi, (_, digest, _) in TARGETS.items():

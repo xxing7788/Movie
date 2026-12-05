@@ -7,7 +7,7 @@ from build_catpaw_android import build as build_catpaw, assets_for_package
 from build_python_android import build as build_python_android
 from build_quickjs_deadline import build as build_quickjs_deadline
 from android_package_names import package_name, compatibility_alias
-from android_build_support import build_root, cache_path, fetch_verified, zip_entry, write_apk
+from android_build_support import build_root, cache_path, fetch_verified, zip_entry, write_apk, requires_android_dependency
 from android_feature_gate import validate_feature_set, validate_apk
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,6 +46,8 @@ def main():
         manifest=ROOT/'android'/filename
         if manifest.exists():items+=json.loads(manifest.read_text(encoding='utf-8'))
     for item in items:
+        if not requires_android_dependency(item, include_mobile):
+            continue
         jar=cache_path('tools/java-dependencies')/item['url'].rsplit('/',1)[1]
         fetch_verified(jar,item['url'],item['sha256'])
         if hashlib.sha256(jar.read_bytes()).hexdigest()!=item['sha256']:raise RuntimeError('Dependency digest mismatch: '+item['name'])

@@ -187,13 +187,55 @@ public final class HlsVodPrefetchChecks {
             check(pending==null&&newRequests.get()==0&&elapsed<500,"unstarted speculation falls back immediately without an extra GET");
         }finally{release.countDown();blocked.close();next.close();}
     }
+    static void claimedBeforeNearbyRateLimit() throws Exception {
+        CountDownLatch bothStarted=new CountDownLatch(2);
+        CountDownLatch allowClaimed=new CountDownLatch(1),allowDenied=new CountDownLatch(1);
+        AtomicReference<Thread> consumer=new AtomicReference<>();
+        ExecutorService foreground=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"fixture-foreground");consumer.set(t);return t;});
+        try(HlsVodPrefetch cache=new HlsVodPrefetch(url->{
+            if(!url.equals("b")&&!url.equals("c"))throw new AssertionError("unexpected fixture request");
+            bothStarted.countDown();
+            try {
+                if(!(url.equals("b")?allowClaimed:allowDenied).await(8,TimeUnit.SECONDS))
+                    throw new IOException("fixture_timeout");
+            }catch(InterruptedException stopped){Thread.currentThread().interrupt();throw new InterruptedIOException();}
+            return response(url.equals("b")?200:429);
+        })){
+            cache.playlist("vod",Arrays.asList("a","b","c"));cache.take("a");
+            check(bothStarted.await(2,TimeUnit.SECONDS),"claimed and denied fixture connections are running");
+            Future<HlsVodPrefetch.Response> want=foreground.submit(()->cache.take("b"));
+            long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
+            while((consumer.get()==null||consumer.get().getState()!=Thread.State.TIMED_WAITING)
+                  && System.nanoTime()<deadline)Thread.sleep(5);
+            check(consumer.get()!=null&&consumer.get().getState()==Thread.State.TIMED_WAITING,
+                  "actual player claim is waiting for headers before adjacent denial");
+            allowDenied.countDown();
+            java.lang.reflect.Field suspended=HlsVodPrefetch.class.getDeclaredField("suspended");
+            suspended.setAccessible(true);
+            long waitForDenial=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
+            boolean observed=false;
+            do {
+                synchronized(cache){observed=suspended.getBoolean(cache);}
+                if(!observed)Thread.sleep(5);
+            }while(!observed&&System.nanoTime()<waitForDenial);
+            check(observed,"look-ahead suspends on the adjacent real 429 outcome");
+            check(cache.take("c").code==429,"adjacent speculative 429 is still propagated once");
+            allowClaimed.countDown();
+            try {
+                check(want.get(2,TimeUnit.SECONDS).code==200,"adjacent 429 must not cancel the active foreground claim");
+            } catch(ExecutionException canceled) {
+                throw new AssertionError("adjacent 429 must not cancel the active foreground claim",canceled);
+            }
+        }finally{allowClaimed.countDown();allowDenied.countDown();foreground.shutdownNow();}
+    }
     public static void main(String[] args)throws Exception{
         if(args.length>0){
+            if(args[0].equals("--formal105-claimed-denial")){claimedBeforeNearbyRateLimit();return;}
             if(args[0].equals("--baseline-single-use")){try{singleUse(true);}catch(IOException failed){throw new AssertionError("large/unknown single-use segments must not be requested twice",failed);}return;}
             if(args[0].equals("--baseline-master")){guards();return;}
             if(args[0].equals("--baseline-workers")){globalWorkers();return;}
         }
-        core();guards();globalWorkers();handoffCleanup();queuedForeground();singleUse(true);singleUse(false);long sequential=integration("#EXT-X-PLAYLIST-TYPE:VOD",false,false);
+        core();guards();globalWorkers();handoffCleanup();queuedForeground();claimedBeforeNearbyRateLimit();singleUse(true);singleUse(false);long sequential=integration("#EXT-X-PLAYLIST-TYPE:VOD",false,false);
         long prefetched=integration("#EXT-X-PLAYLIST-TYPE:VOD",true);
         check(sequential-prefetched>=250,"same synthetic slow source takes less time with actual proxy prefetch");
         System.out.println("SYNTHETIC ONLY sequential_ms="+sequential+" prefetched_ms="+prefetched);

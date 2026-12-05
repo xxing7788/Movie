@@ -14,7 +14,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINES = ('baseline-zip', 'general-baseline-zip', 'search-baseline-root', 'cat-baseline-root',
-             'hls-prefetch-baseline-root', 'cat-update-baseline-root', 'resource-baseline-root',
+             'hls-prefetch-baseline-root', 'hls-streaming-handoff-baseline-root',
+             'cat-update-baseline-root', 'resource-baseline-root',
              'scheduler-baseline-root', 'account-baseline-root', 'playback-session-baseline-root',
              'gold-lifecycle-baseline-root', 'category-cache-baseline-root', 'resolve-budget-baseline-root', 'doh-budget-baseline-root', 'metadata-baseline-root', 'artwork-jobs-baseline-root', 'bridge-network-baseline-root', 'live-scope-baseline-root', 'account-dialog-baseline-root', 'device-entry-baseline-root', 'artwork-rebind-baseline-root')
 

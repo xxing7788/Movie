@@ -27,6 +27,7 @@ def main():
     parser.add_argument('--search-baseline-root', type=Path, help='Pre-fix source root for search negative controls')
     parser.add_argument('--cat-baseline-root', type=Path, help='Pre-fix source root for CatPaw compatibility negative control')
     parser.add_argument('--hls-prefetch-baseline-root', type=Path, help='Previous Gold-only prefetch source for compatibility negative controls')
+    parser.add_argument('--hls-streaming-handoff-baseline-root', type=Path, help='Original formal TV HLS sources for slow-tail and adjacent-rate-limit negative controls')
     parser.add_argument('--cat-update-baseline-root', type=Path, help='Previous updater source for scope and partial-directory negative controls')
     parser.add_argument('--resource-baseline-root',type=Path,help='Previous artwork loader source for resource ownership negative controls')
     parser.add_argument('--scheduler-baseline-root',type=Path,help='Previous Activity pool declarations for idle and shutdown negative controls')
@@ -197,6 +198,21 @@ def main():
             ('master','--baseline-master','unsupported playlist cannot schedule prefetch'),
             ('workers','--baseline-workers','rapid cross-source replacement cannot multiply speculative worker threads')]:
             run('baseline-hls-prefetch-'+suffix,[java,'-cp',old_cp,'com.pilipala.marcomovie.HlsVodPrefetchChecks',mode],expected_failure=message)
+    if args.hls_streaming_handoff_baseline_root:
+        old_handoff = build/'hls-streaming-handoff-before'
+        old_root = args.hls_streaming_handoff_baseline_root/'android/src/main/java/com/pilipala/marcomovie'
+        compile_java('compile-hls-streaming-handoff-before',
+                     [old_root/'HlsStreamProxy.java', old_root/'HlsVodPrefetch.java'], old_handoff, test_cp)
+        old_cp = str(old_handoff)+os.pathsep+runtime_cp
+        for suffix, name, mode, message in [
+            ('slow-tail', 'GoldAuthenticatedPrefetchChecks', '--formal105-slow-tail',
+             'foreground must receive prefetched Gold bytes before a stalled segment tail'),
+            ('adjacent-rate-limit', 'HlsVodPrefetchChecks', '--formal105-claimed-denial',
+             'adjacent 429 must not cancel the active foreground claim'),
+        ]:
+            run('baseline-hls-streaming-handoff-'+suffix,
+                [java, '-Dfile.encoding=UTF-8', '-cp', old_cp, 'com.pilipala.marcomovie.'+name, mode],
+                expected_failure=message)
     run('test-gold-login-page', ['node', ROOT/'android/tests/gold_login_page_checks.cjs', build/'login-page.html'])
     run('test-source-provenance',[sys.executable,ROOT/'android/tests/source_provenance_checks.py'])
     node = os.environ.get('MARCOMOVIE_NODE', 'node')

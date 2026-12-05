@@ -33,6 +33,14 @@ def cache_path(relative):
     return dependency_root() / relative
 
 
+def requires_android_dependency(item, include_mobile):
+    """Skip purely ARM64 native archives in a TV-only build; keep shared Java and mixed ABIs."""
+    members = item.get('native_members', ())
+    return (include_mobile or item.get('java_classes', True) is not False
+            or not members or not all(name.startswith('lib/arm64-v8a/') and name.endswith('.so')
+                                      for name in members))
+
+
 def sha(path):
     digest = hashlib.sha256()
     with Path(path).open('rb') as stream:

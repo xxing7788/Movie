@@ -212,6 +212,20 @@ class FeatureChecks(unittest.TestCase):
             self.assertEqual(archive.getinfo('same.py').date_time,(1980,1,1,0,0,0))
 
 
+class DependencyScopeChecks(unittest.TestCase):
+    def test_tv_keeps_shared_and_armv7_dependencies_only(self):
+        from android_build_support import requires_android_dependency
+        arm = 'lib/armeabi-v7a/libfixture.so'
+        arm64 = 'lib/arm64-v8a/libfixture.so'
+        purely_mobile = dict(java_classes=False, native_members=[arm64])
+        self.assertFalse(requires_android_dependency(purely_mobile, False))
+        self.assertTrue(requires_android_dependency(purely_mobile, True))
+        for entry in ({}, dict(native_members=[arm64]), dict(java_classes=False),
+                      dict(java_classes=False, native_members=[arm]),
+                      dict(java_classes=False, native_members=[arm, arm64])):
+            self.assertTrue(requires_android_dependency(entry, False))
+
+
 class FailurePropagationChecks(unittest.TestCase):
     def test_native_build_scope_is_tv_by_default_and_mobile_is_explicit(self):
         import build_android as builder

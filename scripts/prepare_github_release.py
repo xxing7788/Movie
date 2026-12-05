@@ -42,6 +42,7 @@ def main():
     parser.add_argument('--sdk', type=Path, required=True)
     parser.add_argument('--jdk', type=Path, required=True)
     parser.add_argument('--notes', type=Path, required=True)
+    parser.add_argument('--include-mobile', action='store_true', help='Explicitly also stage mobile (default: TV only)')
     parser.add_argument('--out', type=Path, required=True)
     args = parser.parse_args()
     state = repository_state(ROOT)
@@ -60,9 +61,10 @@ def main():
         raise ValueError('Build must belong to the current clean commit')
     notes = args.notes.read_text('utf-8').strip()
     plans = []
-    for edition, key, digest_key, size_key in (
-            ('tv', 'apk', 'sha256', 'bytes'),
-            ('mobile', 'mobile_apk', 'mobile_sha256', 'mobile_bytes')):
+    fields = [('tv', 'apk', 'sha256', 'bytes')]
+    if args.include_mobile:
+        fields.append(('mobile', 'mobile_apk', 'mobile_sha256', 'mobile_bytes'))
+    for edition, key, digest_key, size_key in fields:
         name = release[key]
         if Path(name).name != name:
             raise ValueError('Unsafe artifact path')

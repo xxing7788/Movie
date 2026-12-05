@@ -44,7 +44,7 @@ def toolchain():
     return Path(ndk) / 'toolchains/llvm/prebuilt' / host
 
 
-def build(output=OUT):
+def build(output=OUT, *, include_mobile=True):
     output = Path(output).resolve()
     output.mkdir(parents=True, exist_ok=True)
     dependencies = json.loads((ROOT / 'android/dependencies.json').read_text(encoding='utf-8'))
@@ -69,6 +69,8 @@ def build(output=OUT):
               'source_sha256': digest(SOURCE.read_bytes()), 'compiler': compiler, 'libraries': {}}
     with zipfile.ZipFile(archive) as upstream:
         for abi, (target, machine) in TARGETS.items():
+            if abi != 'armeabi-v7a' and not include_mobile:
+                continue
             folder = output / abi
             folder.mkdir(exist_ok=True)
             library = folder / 'libquickjs-android-wrapper.so'

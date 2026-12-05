@@ -79,7 +79,7 @@ def toolchain():
     return Path(ndk)/'toolchains/llvm/prebuilt'/host
 
 
-def build():
+def build(*, include_mobile=True):
     ndk=toolchain()
     clang=ndk/'bin'/('clang.exe' if os.name=='nt' else 'clang')
     unpack=build_root()/'catpaw/runtime'
@@ -97,6 +97,8 @@ def build():
     files={}
     for abi,target,triple in [('armeabi-v7a','armv7a-linux-androideabi23','arm-linux-androideabi'),
                               ('arm64-v8a','aarch64-linux-android23','aarch64-linux-android')]:
+        if abi != 'armeabi-v7a' and not include_mobile:
+            continue
         library=unpack/'bin'/abi/'libnode.so'
         out=build_root()/'catpaw'/abi/'libmarco_node.so'
         out.parent.mkdir(parents=True,exist_ok=True)

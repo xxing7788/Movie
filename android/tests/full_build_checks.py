@@ -213,19 +213,53 @@ class FeatureChecks(unittest.TestCase):
 
 
 class FailurePropagationChecks(unittest.TestCase):
+    def test_native_build_scope_is_tv_by_default_and_mobile_is_explicit(self):
+        import build_android as builder
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root/'android').mkdir()
+            (root/'android/dependencies.json').write_text('[]')
+            (root/'android.jar').write_bytes(b'synthetic')
+            fake_verify = types.SimpleNamespace(verify=lambda: None)
+            for explicit in ('', '1'):
+                calls = []
+                def at(name, value):
+                    def run(*, include_mobile):
+                        calls.append((name, include_mobile))
+                        return value
+                    return run
+                def stop(*args):
+                    raise RuntimeError('synthetic pre-link stop')
+                with patch.dict(os.environ, MARCOMOVIE_INCLUDE_MOBILE=explicit), \
+                     patch.dict(sys.modules, prepare_python_html=fake_verify, prepare_python_modules=fake_verify), \
+                     patch.multiple(builder, ROOT=root, SRC=root/'android', BUILD=root/'output',
+                        ANDROID=root/'android.jar', build_quickjs_deadline=at('quickjs', {}),
+                        build_catpaw=at('catpaw', ({}, root/'assets')),
+                        assets_for_package=lambda source, native, dest: calls.append((dest.name, True)) or source,
+                        build_python_android=at('python', ({}, {}, root/'pytv', root/'pymobile')),
+                        validate_feature_set=stop), \
+                     patch('source_provenance.build_identity', return_value={}), \
+                     patch('source_provenance.write_identity'):
+                    with self.assertRaisesRegex(RuntimeError, 'synthetic pre-link stop'):
+                        builder.main()
+                expected = bool(explicit)
+                self.assertEqual([(n, v) for n, v in calls if n in ('quickjs', 'catpaw', 'python')],
+                                 [(n, expected) for n in ('quickjs', 'catpaw', 'python')])
+                self.assertEqual(('assets-mobile', True) in calls, expected)
+
     def test_actual_main_aborts_on_each_native_builder_failure(self):
         import build_android as builder
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);(root/'android').mkdir();(root/'android/dependencies.json').write_text('[]');(root/'android.jar').write_bytes(b'synthetic')
             for stage in ('deadline','catpaw','python'):
-                def fail(): raise RuntimeError('synthetic-native-'+stage)
+                def fail(**kwargs): raise RuntimeError('synthetic-native-'+stage)
                 fake_verify=types.SimpleNamespace(verify=lambda:None)
                 with patch.dict(sys.modules, prepare_python_html=fake_verify,prepare_python_modules=fake_verify), \
                      patch.multiple(builder, ROOT=root, ANDROID=root/'android.jar',
-                        build_quickjs_deadline=fail if stage=='deadline' else lambda:{},
-                        build_catpaw=fail if stage=='catpaw' else lambda:({},root/'assets'),
+                        build_quickjs_deadline=fail if stage=='deadline' else lambda **kwargs:{},
+                        build_catpaw=fail if stage=='catpaw' else lambda **kwargs:({},root/'assets'),
                         assets_for_package=lambda source,native,dest:source,
-                        build_python_android=fail if stage=='python' else lambda:({}, {}, root/'pytv', root/'pymobile')), \
+                        build_python_android=fail if stage=='python' else lambda **kwargs:({}, {}, root/'pytv', root/'pymobile')), \
                      patch.object(builder,'run') as run:
                     with self.assertRaisesRegex(RuntimeError,'synthetic-native-'+stage):builder.main()
                     run.assert_not_called()

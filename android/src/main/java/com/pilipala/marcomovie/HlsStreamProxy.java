@@ -224,25 +224,12 @@ public final class HlsStreamProxy {
             int code = conn.getResponseCode();
             // Preserve errors for the real request; never repeat speculative 401/403/429 requests.
             if (code >= 400) return new HlsVodPrefetch.Response(code, null, new byte[0]);
-            long length = parseContentLength(conn);
-            if (code != 200 || length <= 0 || length > HlsVodPrefetch.MAX_SEGMENT_BYTES) {
-                // Preserve the very same response, not a second GET that may consume a single-use
-                // URL. No unbounded buffering or disk cache for unknown/large bodies.
-                HlsVodPrefetch.Response response = new HlsVodPrefetch.Response(code, conn.getContentType(),
-                        length, conn.getHeaderField("Content-Range"), conn);
-                handedOff = true;
-                return response;
-            }
-            byte[] bytes = new byte[(int) length]; int offset = 0;
-            try (InputStream in = conn.getInputStream()) {
-                while (offset < bytes.length) {
-                    RequestScope.checkCurrent();
-                    int n = in.read(bytes, offset, bytes.length - offset);
-                    if (n < 0) throw new java.io.EOFException("Short HLS speculative segment");
-                    if (n > 0) offset += n;
-                }
-            }
-            return new HlsVodPrefetch.Response(code, conn.getContentType(), bytes);
+            // Publish headers first. The prefetch job either fills a bounded buffer while the
+            // real player consumes its prefix or hands off the same unbuffered response.
+            HlsVodPrefetch.Response response = new HlsVodPrefetch.Response(code, conn.getContentType(),
+                    parseContentLength(conn), conn.getHeaderField("Content-Range"), conn);
+            handedOff = true;
+            return response;
         } finally { if (!handedOff) { RequestScope.detach(conn); conn.disconnect(); } }
     }
 

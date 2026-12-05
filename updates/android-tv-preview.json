@@ -1,13 +1,13 @@
 {
   "schema": 1,
   "platform": "android-tv",
-  "versionName": "0.6.4",
-  "versionCode": 105,
+  "versionName": "0.6.5",
+  "versionCode": 107,
   "minSdk": 23,
   "size": 62589509,
-  "sha256": "921ce06260bd5f7b526ff7bc3635c2f0858c07b8e08ddb9cb738871ffde0192b",
-  "url": "https://github.com/xxing7788/Movie/releases/download/android-tv-v0.6.4/Movie-0.6.4-android-tv.apk",
-  "githubUrl": "https://github.com/xxing7788/Movie/releases/download/android-tv-v0.6.4/Movie-0.6.4-android-tv.apk",
+  "sha256": "79efab84a3251510c2b9640592a8a9fa14092a1fb3a11a4c0b40895a47a0db12",
+  "url": "https://github.com/xxing7788/Movie/releases/download/android-tv-v0.6.5/Movie-0.6.5-android-tv.apk",
+  "githubUrl": "https://github.com/xxing7788/Movie/releases/download/android-tv-v0.6.5/Movie-0.6.5-android-tv.apk",
   "prerelease": false,
-  "notes": "Movie0.6.4 独立维护正式版\n\n- 更新源为 xxing7788/Movie；raw清单或下载传输故障时可使用同仓库GitHub官方API，直连优先，不内置GitHub令牌，不回退原版仓库或第三方代理。\n- 保留版本、平台、大小、SHA-256和原签名校验，安装仍由用户确认；支持中断后按服务器Range能力继续下载。\n- 修正更新页面残留的旧来源提示，验收工具使用独立缓存并严格核对18项检查。\n- TV 正式版本码 105，高于真实 TV 候选 103，不用修改清单伪装旧APK。\n- 累计播放器、金牌、猫源、直播、搜索、历史及资源生命周期修复保持，不内嵌或替换用户当前猫源服务程序。\n\n原包名、原签名及数据格式不变。本轮只构建和发布 TV 端，不更新手机 APK 或手机清单。\n间歇性播放卡顿未宣称根治；金牌《楚汉传奇》将在更新闭环验收完成后继续专门追查。\n保留Pilipala原作者、GPL-3.0-only及第三方声明，本分支不是原作者官方发布。"
+  "notes": "Movie 0.6.5 · Android TV（版本码 107）\n\n- 修复 HLS 预取阻塞：无需等下一分片的尾部完整下载，有数据就交给播放器；保留既有预取及其内存上限。\n- 相邻分片遇到 HTTP 429 或账号拒绝时停止额外预取，不再取消正在供播放器读取的正常分片。退出和账号失效时仍释放请求。\n- 本地用带画面和音轨的合成内容验证了反复慢片尾、字节完整性及取消行为。尚未复测真实电视与实际片源，不能据此保证所有卡顿消失。\n- 保留旧包名和原签名，可在旧 TV 版上覆盖更新。不更改手机版本、手机更新清单或电视测试通道。\n\n独立维护版本，保留原项目作者、GPL-3.0-only 及第三方声明。更新时请直接覆盖安装，不要卸载旧版。"
 }

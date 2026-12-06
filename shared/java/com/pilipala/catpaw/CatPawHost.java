@@ -1248,10 +1248,14 @@ public final class CatPawHost {
             boolean playRequest =
                     logicalQuery != null
                             && (logicalQuery.contains("play=") || logicalQuery.contains("_mm_live="));
+            // 详情（ac=detail&ids=...）对磁力片源同样要等种子元数据，读超时跟着放宽，
+            // 否则宿主放行了、连接却被客户端先掐断。
+            boolean detailRequest =
+                    logicalQuery != null && logicalQuery.contains("ids=");
             connection.setReadTimeout(
                     "/api/drpy".equals(logical.getPath())
                             ? 45000
-                            : (playRequest ? 155000 : 35000));
+                            : (playRequest || detailRequest ? 155000 : 35000));
             if (body != null) {
                 if (body.length > 4 * 1024 * 1024) throw new IOException("DRPY 请求超过大小限制");
                 connection.setDoOutput(true);

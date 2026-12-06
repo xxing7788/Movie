@@ -694,7 +694,11 @@ if (!isMainThread) {
     // slow-but-valid magnet play with a generic timeout the user could not act on.
     const playRequest = /[?&](?:play|_mm_live)=/.test(req.url || '') ||
       /\/stream(?:[?/]|$)/.test(req.url || '');
-    const requestDeadline = Date.now() + (playRequest ? 150000 : 30000);
+    // 详情（ac=detail&ids=...）同样要等：POMO 这类片源在详情阶段就要拿到磁力，
+    // 等种子元数据 45s + 等节点 8s 起步 53s，30s 预算会先把它掐断，
+    // 表现为「正在获取线路…」然后一句笼统的超时。
+    const slowRequest = playRequest || /[?&]ids=/.test(req.url || '');
+    const requestDeadline = Date.now() + (slowRequest ? 150000 : 30000);
     req.on('error', () => {}); res.on('error', () => {});
     try {
       if (closing || req.headers.origin || !req.url || !req.url.startsWith('/' + secret + '/')) {

@@ -1012,11 +1012,15 @@ final class PlaybackController {
                             TextView state = a.text("正在获取磁力文件列表…", 17, MainActivity.MUTED);
                             a.body.addView(state);
                             final int ticket = a.generation;
+                            // POMO 等片源给的是 base64url 磁力，先还原成标准 magnet 再交给 libtorrent
+                            String decodedMagnet = Cms.magnetFromUrl(episode.url);
+                            final String magnet =
+                                    decodedMagnet != null ? decodedMagnet : episode.url;
                             try {
                                 a.magnetStream =
                                         MagnetStream.start(
                                                 a,
-                                                episode.url,
+                                                magnet,
                                                 new MagnetStream.Listener() {
                                                     public void progress(String message) {
                                                         if (ticket == a.generation)
@@ -1070,15 +1074,25 @@ final class PlaybackController {
                                                     }
 
                                                     public void error(String message) {
-                                                        if (ticket == a.generation) {
-                                                            state.setText(message);
+                                                        if (ticket != a.generation) return;
+                                                        state.setText(message);
+                                                        a.addButton(
+                                                                a.body,
+                                                                a.button(
+                                                                        "重试", "primary", a::refresh));
+                                                        // P2P 拿不到文件列表时，云端离线往往还能成，给一条现成的退路。
+                                                        if (ThunderCloud.isLoggedIn(a))
                                                             a.addButton(
                                                                     a.body,
                                                                     a.button(
-                                                                            "重试",
-                                                                            "primary",
-                                                                            a::refresh));
-                                                        }
+                                                                            "改用迅雷云解析",
+                                                                            "",
+                                                                            () ->
+                                                                                    cloudMagnetPlayer(
+                                                                                            a,
+                                                                                            site,
+                                                                                            video,
+                                                                                            episode)));
                                                     }
                                                 });
                             } catch (Exception error) {

@@ -526,7 +526,11 @@ final class SourceController {
                                             timing.returned = SystemClock.elapsedRealtime();
                                 if (Thread.currentThread().isInterrupted()) return;
                                 Cms.Listing listing = Cms.listing(raw);
-                                if (listing.videos.isEmpty()) throw new IOException("来源没有返回影片详情");
+                                if (listing.videos.isEmpty()) {
+                                    String peek = raw == null ? "null" : raw.substring(0, Math.min(500, raw.length()));
+                                    AppLog.w("SourceController", "detail empty raw(" + (raw == null ? 0 : raw.length()) + ")=" + peek);
+                                    throw new IOException("来源没有返回影片详情");
+                                }
                                 timing.parsed = SystemClock.elapsedRealtime();
                                 Cms.Video video = listing.videos.get(0);
                                 if ((video.id == null || video.id.trim().isEmpty()) && id != null) {
@@ -557,6 +561,7 @@ final class SourceController {
                                         });
                             } catch (Throwable error) {
                                 if (Thread.currentThread().isInterrupted()) return;
+                                AppLog.w("SourceController", "detail failed: " + error.getClass().getName() + " / " + error.getMessage(), error);
                                 a.ui.post(
                                         () -> {
                                             if (a.isFinishing()
@@ -613,6 +618,7 @@ final class SourceController {
                                     }
                                 });
                     } catch (Throwable e) {
+                        AppLog.w("SourceController", "page failed: " + e.getClass().getName() + " / " + e.getMessage(), e);
                         a.ui.post(
                                 () -> {
                                     if (a.isFinishing() || ticket != a.generation) return;

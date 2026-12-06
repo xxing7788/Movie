@@ -530,6 +530,12 @@ final class TvDetailHost {
                         return;
                     }
                     ui.setLoadingStatus(a.message(error));
+                    // 详情失败时播放按钮是禁用态，点不动会让人以为界面卡死；
+                    // 直接把它变成「重新获取线路」，点了就重跑一次详情请求。
+                    ui.play.setEnabled(true);
+                    ui.play.setText("↻ 重新获取线路");
+                    ui.play.setOnClickListener(
+                            v -> a.loadDetail(site, listing.id, bindInPlace, detailErrorHolder[0]));
                     String fallbackTitle =
                             initialVideo.title != null ? initialVideo.title.trim() : "";
                     if (!fallbackTitle.isEmpty()) {

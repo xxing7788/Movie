@@ -79,7 +79,8 @@ final class ThunderCloud {
     private static final String LOGIN_UA = "android-ok-http-client/xl-acc-sdk/version-5.1.3." + SDK_VERSION;
     private static final Charset UTF8 = Charset.forName("UTF-8");
 
-    private static final long ADD_TIMEOUT_MS = 150000L;
+    /** 原盘种子的云端缓存可能要几分钟，太短会在缓存完成前就报超时。 */
+    private static final long ADD_TIMEOUT_MS = 300000L;
     private static final long POLL_INTERVAL_MS = 2000L;
 
     interface Reply {
@@ -420,6 +421,7 @@ final class ThunderCloud {
             int pct = t.optInt("progress", 0);
             if (pct != lastProgress) {
                 lastProgress = pct;
+                AppLog.i(TAG, "task " + taskId + " " + phase + " " + pct + "%");
                 progress(c, progress, "迅雷云解析中… " + pct + "%");
             }
             if ("PHASE_TYPE_COMPLETE".equals(phase)) {
@@ -433,16 +435,22 @@ final class ThunderCloud {
             }
         }
         if (TextUtils.isEmpty(folderId)) {
-            postError(callback, "迅雷云解析超时，请稍后重试或改用本地播放");
+            postError(callback, "迅雷云解析超时（云端还在缓存）。可稍后重试，或改用本地 P2P");
             return;
         }
+        AppLog.i(TAG, "task complete, entry " + folderId);
 
         progress(c, progress, "正在读取云盘文件…");
-        JSONObject picked = pickVideo(p, folderId, 0);
+        // 单文件种子时 file_id 直接就是那个文件，原盘种子则是目录（里面还有 BDMV/STREAM 多层）。
+        JSONObject entry = fileInfo(p, folderId);
+        JSONObject picked = null;
+        if (entry != null && isVideo(entry.optString("name", ""))) picked = entry;
+        else picked = pickVideo(p, folderId, 0);
         if (picked == null) {
-            postError(callback, "云盘里没有找到可播放的视频文件");
+            postError(callback, "云盘里没有找到可播放的视频文件（原盘种子可能需要云端缓存完成后才出现）");
             return;
         }
+        AppLog.i(TAG, "picked " + picked.optString("name", "") + " size=" + picked.optString("size", ""));
         String fileId = picked.optString("id", "");
         String name = picked.optString("name", "");
         progress(c, progress, "正在获取播放地址…");
@@ -499,10 +507,35 @@ final class ThunderCloud {
     }
 
     private static final String[] VIDEO_EXT = {
-        ".mp4", ".mkv", ".m4v", ".ts", ".m2ts", ".avi", ".mov", ".webm", ".flv", ".rmvb", ".wmv", ".mpg", ".mpeg"
+        ".mp4", ".mkv", ".m4v", ".ts", ".m2ts", ".avi", ".mov", ".webm", ".flv", ".rmvb", ".wmv", ".mpg", ".mpeg", ".iso"
     };
 
-    private static JSONObject pickVideo(SharedPreferences p, String parentId, int depth) {
+    /** 原盘是 根/BDMV/STREAM/xxx.m2ts 三层，留够余量再封顶。 */
+    private static final int MAX_SCAN_DEPTH = 6;
+
+    /** 单层文件信息；目录或文件都能取到 kind / name / size。 */
+    private static JSONObject fileInfo(SharedPreferences p, String fileId) {
+        try {
+            Http r =
+                    api(
+                            p,
+                            "GET",
+                            "/drive/v1/files/" + enc(fileId),
+                            null,
+                            "GET:/drive/v1/files",
+                            "space=");
+            if (r.json == null || r.status >= 300) {
+                AppLog.w(TAG, "file info " + fileId + " -> " + r.status);
+                return null;
+            }
+            return r.json;
+        } catch (Exception e) {
+            AppLog.w(TAG, "file info failed", e);
+            return null;
+        }
+    }
+
+    private static JSONObject listFolder(SharedPreferences p, String parentId) {
         try {
             Http r =
                     api(
@@ -515,37 +548,64 @@ final class ThunderCloud {
                                     + enc(parentId)
                                     + "&limit=200&filters="
                                     + enc("{\"trashed\":{\"eq\":false}}"));
-            if (r.json == null) return null;
-            JSONArray list = r.json.optJSONArray("files");
-            if (list == null) return null;
-            JSONObject best = null;
-            long bestSize = -1;
-            List<JSONObject> folders = new ArrayList<>();
-            for (int i = 0; i < list.length(); i++) {
-                JSONObject f = list.optJSONObject(i);
-                if (f == null) continue;
-                String kind = f.optString("kind", "");
-                if ("drive#folder".equals(kind)) {
-                    if (depth < 1) folders.add(f);
-                    continue;
-                }
-                String name = f.optString("name", "");
-                if (!isVideo(name)) continue;
-                long size = parseLong(f.optString("size", "0"));
-                if (size > bestSize) {
-                    bestSize = size;
-                    best = f;
-                }
+            if (r.json == null) {
+                AppLog.w(TAG, "list " + parentId + " -> no json");
+                return null;
             }
-            if (best != null) return best;
-            for (JSONObject folder : folders) {
-                JSONObject nested = pickVideo(p, folder.optString("id", ""), depth + 1);
-                if (nested != null) return nested;
-            }
+            return r.json.optJSONArray("files") == null ? new JSONObject() : r.json;
         } catch (Exception e) {
             AppLog.w(TAG, "list files failed", e);
+            return null;
         }
-        return null;
+    }
+
+    /**
+     * 深度遍历挑最大的视频。原盘种子是 BDMV/STREAM/*.m2ts 三层结构，只看一层会什么都找不到；
+     * 同时按目录访问次数封顶，避免超大种子的云盘目录把请求打爆。
+     */
+    private static JSONObject pickVideo(SharedPreferences p, String parentId, int depth) {
+        int[] budget = {80};
+        JSONObject best = largestVideo(p, parentId, depth, budget);
+        if (best == null) AppLog.w(TAG, "no video under " + parentId);
+        return best;
+    }
+
+    private static JSONObject largestVideo(
+            SharedPreferences p, String parentId, int depth, int[] budget) {
+        if (budget[0] <= 0 || depth > MAX_SCAN_DEPTH) return null;
+        budget[0]--;
+        JSONObject r = listFolder(p, parentId);
+        if (r == null) return null;
+        JSONArray list = r.optJSONArray("files");
+        if (list == null) return null;
+        JSONObject best = null;
+        long bestSize = -1;
+        List<String> folders = new ArrayList<>();
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject f = list.optJSONObject(i);
+            if (f == null) continue;
+            if ("drive#folder".equals(f.optString("kind", ""))) {
+                folders.add(f.optString("id", ""));
+                continue;
+            }
+            String name = f.optString("name", "");
+            if (!isVideo(name)) continue;
+            long size = parseLong(f.optString("size", "0"));
+            if (size > bestSize) {
+                bestSize = size;
+                best = f;
+            }
+        }
+        for (String folder : folders) {
+            JSONObject nested = largestVideo(p, folder, depth + 1, budget);
+            if (nested == null) continue;
+            long size = parseLong(nested.optString("size", "0"));
+            if (size > bestSize) {
+                bestSize = size;
+                best = nested;
+            }
+        }
+        return best;
     }
 
     private static boolean isVideo(String name) {
@@ -683,6 +743,8 @@ final class ThunderCloud {
     }
 
     private static String apiError(Http r, String fallback) {
+        AppLog.w(TAG, "api error: " + fallback + " status=" + (r == null ? "?" : r.status)
+                + " body=" + (r == null || r.json == null ? "-" : r.json.toString()));
         if (r != null && r.json != null) {
             String msg =
                     firstText(

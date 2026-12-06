@@ -48,6 +48,20 @@ public final class MagnetStream implements Closeable {
 
     static final long METADATA_TIMEOUT_MS = 180000, PIECE_TIMEOUT_MS = 45000;
     static final int MAX_FILES = 2000, READ_BUFFER = 64 * 1024;
+    /**
+     * POMO 这类片源下发的磁力只有 info hash，没有 tracker。光靠 DHT 常常一个分享者都连不上，
+     * 表现就是「正在获取影片文件列表」一直不动。补一批公共 tracker，成功率明显不一样。
+     */
+    private static final String[] FALLBACK_TRACKERS = {
+        "udp://tracker.opentrackr.org:1337/announce",
+        "udp://open.tracker.cl:1337/announce",
+        "udp://tracker.openbittorrent.com:6969/announce",
+        "udp://tracker.torrent.eu.org:451/announce",
+        "udp://exodus.desync.com:6969/announce",
+        "udp://tracker.dler.org:6969/announce",
+        "udp://open.demonii.com:1337/announce",
+        "udp://9.rarbg.com:2810/announce",
+    };
     final Listener listener;
     final Handler main;
     final File directory;
@@ -117,6 +131,63 @@ public final class MagnetStream implements Closeable {
         };
     }
 
+    /** 磁力里没有 tracker 时补一批公共的；已经带了就不动，免得覆盖片源自己的私有 tracker。 */
+    static String withFallbackTrackers(String magnet) {
+        if (magnet == null || magnet.isEmpty()) return magnet;
+        String lower = magnet.toLowerCase(Locale.ROOT);
+        int present = 0, from = 0;
+        while ((from = lower.indexOf("&tr=", from)) >= 0) {
+            present++;
+            from += 4;
+        }
+        if (present > 0) {
+            AppLog.i("MagnetStream", "magnet carries " + present + " trackers");
+            return magnet;
+        }
+        StringBuilder out = new StringBuilder(magnet);
+        for (String tracker : FALLBACK_TRACKERS) {
+            try {
+                out.append("&tr=").append(URLEncoder.encode(tracker, "UTF-8"));
+            } catch (Exception ignored) {
+            }
+        }
+        AppLog.i("MagnetStream", "magnet had no tracker, appended " + FALLBACK_TRACKERS.length);
+        return out.toString();
+    }
+
+    /** 每 10 秒把等待时长和已连上的分享者数刷到界面上，避免「一直卡住」的错觉。 */
+    private void startPeerTicker(final long startedAt) {
+        Thread ticker =
+                new Thread(
+                        () -> {
+                            while (!closed.get() && metadata.getCount() > 0) {
+                                try {
+                                    Thread.sleep(10000L);
+                                } catch (InterruptedException stop) {
+                                    return;
+                                }
+                                if (closed.get() || metadata.getCount() == 0) return;
+                                int peers = 0;
+                                try {
+                                    TorrentHandle h = handle;
+                                    if (h != null) peers = h.status().numPeers();
+                                } catch (Throwable ignored) {
+                                }
+                                long seconds = (System.currentTimeMillis() - startedAt) / 1000;
+                                status(
+                                        "正在连接磁力网络… 已等待 "
+                                                + seconds
+                                                + " 秒"
+                                                + (peers > 0
+                                                        ? " · 分享者 " + peers + " 个"
+                                                        : " · 暂未连上分享者"));
+                            }
+                        },
+                        "magnet-peers");
+        ticker.setDaemon(true);
+        ticker.start();
+    }
+
     void dispatch(Runnable callback) {
         if (closed.get()) return;
         if (main == null) {
@@ -147,6 +218,9 @@ public final class MagnetStream implements Closeable {
             settings.uploadRateLimit(128 * 1024);
             settings.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), false);
             settings.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), false);
+            // DHT / LSD 是没 tracker 的磁力唯一的找 peer 途径，显式打开。
+            settings.setBoolean(settings_pack.bool_types.enable_dht.swigValue(), true);
+            settings.setBoolean(settings_pack.bool_types.enable_lsd.swigValue(), true);
             // Bound metadata and peer bookkeeping on a television with little RAM.
             settings.setInteger(
                     settings_pack.int_types.max_metadata_size.swigValue(), 8 * 1024 * 1024);
@@ -211,14 +285,20 @@ public final class MagnetStream implements Closeable {
             session.start(params);
             checkOpen();
             // Metadata is exchanged while payload downloading remains disabled.
+            String feed = withFallbackTrackers(magnet);
             session.download(
-                    magnet,
+                    feed,
                     directory,
                     TorrentFlags.UPLOAD_MODE.or_(TorrentFlags.SEQUENTIAL_DOWNLOAD));
+            final long startedAt = System.currentTimeMillis();
+            startPeerTicker(startedAt);
             if (!added.await(30, TimeUnit.SECONDS)) throw new IOException("磁力任务创建超时");
             checkNative();
             if (!metadata.await(METADATA_TIMEOUT_MS, TimeUnit.MILLISECONDS))
-                throw new IOException("暂未取得磁力文件列表，请检查是否有可连接的分享者");
+                throw new IOException(
+                        "暂未取得磁力文件列表（等了 "
+                                + (METADATA_TIMEOUT_MS / 1000)
+                                + " 秒，没有分享者响应）。该种子可能没人做种，可改用迅雷云解析");
             checkNative();
             checkOpen();
             if (info == null && handle != null) info = handle.torrentFile();

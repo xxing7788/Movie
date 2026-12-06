@@ -189,18 +189,27 @@ final class AccountPanel {
         }
     }
 
+    /** 迅雷的登录态存在 ThunderCloud 自己的凭据里，cookie 文件探测读不到。 */
+    private static boolean driveLoggedIn(MainActivity a, DriveSpec drive) {
+        if ("thunder".equals(drive.key)) return ThunderCloud.isLoggedIn(a);
+        return isDriveLoggedIn(a, drive.key);
+    }
+
+    /** 卡片副标题：迅雷走手机号登录，其余走扫码，措辞分开写。 */
+    private static String driveBadge(MainActivity a, DriveSpec drive, boolean loggedIn) {
+        if ("thunder".equals(drive.key))
+            return loggedIn ? "已登录 · 点击重新登录" : "未登录 · 点击手机号登录";
+        boolean enabled = isDriveEnabled(a, drive.key);
+        return loggedIn
+                ? (enabled ? "已登录 · 启用中 · 点击重新扫码" : "已登录 · 点击扫码")
+                : "未登录 · 点击直接扫码";
+    }
+
     /** Re-badges one TV dialog drive card after the live credential check disagrees with cache. */
     private static void repaintTvDriveCard(
             MainActivity a, android.widget.Button card, DriveSpec drive, boolean loggedIn) {
-        boolean enabled = isDriveEnabled(a, drive.key);
         card.setText(
-                drive.tvAlias
-                        + "  ("
-                        + drive.providerName
-                        + ")\n"
-                        + (loggedIn
-                                ? (enabled ? "已登录 · 启用中 · 点击重新扫码" : "已登录 · 点击扫码")
-                                : "未登录 · 点击直接扫码"));
+                drive.tvAlias + "  (" + drive.providerName + ")\n" + driveBadge(a, drive, loggedIn));
         int cardNormal = loggedIn ? 0x2630d158 : 0x18ffffff;
         int cardFg = loggedIn ? 0xffe8fff0 : MainActivity.WHITE;
         card.setBackground(a.bg(cardNormal, 16));
@@ -429,16 +438,19 @@ final class AccountPanel {
                 int idx = rowIdx + col;
                 if (idx >= DRIVES.length) break;
                 final DriveSpec drive = DRIVES[idx];
-                final boolean loggedIn = isDriveLoggedIn(a, drive.key);
-                final boolean enabled = isDriveEnabled(a, drive.key);
-                String stateBadge =
-                        loggedIn ? (enabled ? "已登录 · 启用中 · 点击重新扫码" : "已登录 · 点击扫码") : "未登录 · 点击直接扫码";
+                final boolean loggedIn = driveLoggedIn(a, drive);
+                String stateBadge = driveBadge(a, drive, loggedIn);
                 final android.widget.Button driveCard =
                         a.button(
                                 drive.tvAlias + "  (" + drive.providerName + ")\n" + stateBadge,
                                 "account-drive:" + drive.key,
                                 () -> {
                                     dialog.dismiss();
+                                    if ("thunder".equals(drive.key)) {
+                                        // 迅雷设备码扫码页已下线，只能走手机号 + 短信验证码
+                                        ThunderLogin.show(a, null);
+                                        return;
+                                    }
                                     // A CatPaw-only setup has no working spider "LoginShow"
                                     // action; its drives are signed in from the bundled local
                                     // config centre, so open that directly instead of timing out.
@@ -653,6 +665,13 @@ final class AccountPanel {
                                     if (!dialog.isShowing() || revision != loginRevision()
                                             || !context.matches(a.config, a.privateMode, a.engineEpoch)) return;
                                     for (DriveSpec drive : DRIVES) {
+                                        if ("thunder".equals(drive.key)) {
+                                            android.widget.Button card = driveCards.get(drive.key);
+                                            if (card != null)
+                                                repaintTvDriveCard(
+                                                        a, card, drive, ThunderCloud.isLoggedIn(a));
+                                            continue;
+                                        }
                                         Boolean observed = found.loggedIn(drive.key);
                                         if (observed == null) {
                                             android.widget.Button card = driveCards.get(drive.key);

@@ -33,6 +33,7 @@ final class NetdiskLoginScreen {
         {"uc", "UC网盘", "优汐智1 · UC4K"},
         {"baidu", "百度网盘", "嘟嘟无限2 · 百度原画"},
         {"ali", "阿里云盘", "阿狸原画 · 阿里4K"},
+        {"thunder", "迅雷云盘", "手机号 + 短信验证码"},
     };
 
     private static final int GOLD_TEXT = 0xffffd479;
@@ -86,7 +87,7 @@ final class NetdiskLoginScreen {
         titleCol.addView(heading);
         TextView note =
                 a.text(
-                        "选好网盘后二维码会自动出现，用手机扫一下即可完成登录。",
+                        "多数网盘用手机扫码授权；迅雷云盘用手机号 + 短信验证码登录。",
                         12.5f,
                         MainActivity.MUTED);
         note.setPadding(0, a.dp(2), 0, 0);
@@ -111,8 +112,8 @@ final class NetdiskLoginScreen {
         steps.setPadding(a.dp(14), a.dp(10), a.dp(14), a.dp(10));
         steps.setBackground(a.bg(0x14ffffff, 14));
         String[] lines = {
-            "① 选择下面的网盘，二维码会自动出现",
-            "② 手机扫码并在手机上点「确认登录」",
+            "① 选择下面的网盘，按提示登录",
+            "② 手机扫码确认；迅雷则填写短信验证码",
             "③ 登录成功会自动保存并重试播放",
         };
         for (int i = 0; i < lines.length; i++) {
@@ -136,7 +137,9 @@ final class NetdiskLoginScreen {
                 final String key = DRIVES[idx][0];
                 final String name = DRIVES[idx][1];
                 final String lineNames = DRIVES[idx][2];
-                final boolean ok = logged.contains(key);
+                final boolean ok =
+                        logged.contains(key)
+                                || ("thunder".equals(key) && ThunderCloud.isLoggedIn(a));
 
                 final Button card =
                         a.button(
@@ -144,7 +147,12 @@ final class NetdiskLoginScreen {
                                 "netdisk-login:" + key,
                                 () -> {
                                     dialog.dismiss();
-                                    CatPawSettings.openDriveLogin(a, key, target, onDone);
+                                    if ("thunder".equals(key)) {
+                                        // 迅雷的设备码扫码页已下线，改用手机号 + 短信验证码
+                                        ThunderLogin.show(a, onDone);
+                                    } else {
+                                        CatPawSettings.openDriveLogin(a, key, target, onDone);
+                                    }
                                 });
                 applyCardState(a, card, key, name, lineNames, ok, key.equals(focusDriveKey));
                 cards.put(key, card);
@@ -234,6 +242,19 @@ final class NetdiskLoginScreen {
                                 if (!dialog.isShowing() || revision != AccountPanel.loginRevision()
                                         || !context.matches(a.config, a.privateMode, a.engineEpoch)) return;
                                 for (String[] drive : DRIVES) {
+                                    if ("thunder".equals(drive[0])) {
+                                        Button card = cards.get(drive[0]);
+                                        if (card != null)
+                                            applyCardState(
+                                                    a,
+                                                    card,
+                                                    drive[0],
+                                                    drive[1],
+                                                    drive[2],
+                                                    ThunderCloud.isLoggedIn(a),
+                                                    drive[0].equals(focusDriveKey));
+                                        continue;
+                                    }
                                     Boolean observed = live.loggedIn(drive[0]);
                                     if (observed == null) {
                                         Button card = cards.get(drive[0]);
@@ -338,6 +359,8 @@ final class NetdiskLoginScreen {
         if (value.contains("百度") || value.contains("baidu") || value.contains("嘟嘟"))
             return "baidu";
         if (value.contains("阿里") || value.contains("aliyun") || value.contains("阿狸")) return "ali";
+        if (value.contains("迅雷") || value.contains("xunlei") || value.contains("雷鲸"))
+            return "thunder";
         return null;
     }
 }

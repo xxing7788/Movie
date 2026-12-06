@@ -47,11 +47,12 @@ play   -> HTTP 404            （CatPawHost: play HTTP 404）
 
 | 项 | 值 |
 |---|---|
-| 大小 | 62,605,893 字节 |
+| 大小 | 62,609,989 字节 |
+| APK sha256 | `5c025a2b640338eac530436eaff591fb4934997060c5c6251f7f878c3aca7b46` |
 | 签名 sha256 | `7fa0b67512ddc7bfc75af7c45d5290d893b9bac899e961ab6990a4dd3ff55be2` |
 | versionCode | 110 |
 
-> 注：0.6.8 在调试期间重建过多次，最终包的 sha256 以 git tag `android-tv-v0.6.8-magnet-fallback` 里的记录为准。
+> 注：0.6.8 在调试期间重建过多次（phase50 → phase53），上表是最终包（`detail-rawlog-phase53-20261206`）。它与前几次的差别是详情空响应会把原文前若干字符写进日志（`detail empty raw(n)=…`），便于源站恢复后确认是不是 `{"list":[]}` 这类空列表。
 
 ## 还没验证到的
 

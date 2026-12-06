@@ -911,7 +911,100 @@ final class PlaybackController {
         a.open(screen, a.current == null || !a.current.player);
     }
 
+    /** 磁力播放入口：登录迅雷后优先走云端解析，失败再回退本地 P2P。 */
     static void magnetPlayer(MainActivity a, Cms.Site site, Cms.Video video, Cms.Episode episode) {
+        if (ThunderCloud.isLoggedIn(a)) {
+            cloudMagnetPlayer(a, site, video, episode);
+            return;
+        }
+        if (ThunderCloud.choseLocal(a)) {
+            p2pMagnetPlayer(a, site, video, episode);
+            return;
+        }
+        new AppDialog.Builder(a)
+                .setTitle("磁力播放方式")
+                .setMessage("登录迅雷云盘后，磁力可交给云端解析直接播放，不用等做种。也可以继续用本地 P2P。")
+                .setPositiveButton(
+                        "迅雷云解析（推荐）",
+                        (dialog, which) ->
+                                ThunderLogin.show(
+                                        a, () -> cloudMagnetPlayer(a, site, video, episode)))
+                .setNegativeButton(
+                        "本地 P2P 播放",
+                        (dialog, which) -> {
+                            ThunderCloud.markLocal(a);
+                            p2pMagnetPlayer(a, site, video, episode);
+                        })
+                .setOnCancelListener(dialog -> a.onBackPressed())
+                .show();
+    }
+
+    static void cloudMagnetPlayer(
+            MainActivity a, Cms.Site site, Cms.Video video, Cms.Episode episode) {
+        a.open(
+                new MainActivity.Screen(
+                        () -> {
+                            a.renderPage(video.title, "THUNDER CLOUD");
+                            final int ticket = a.generation;
+                            final TextView state =
+                                    a.text("正在提交迅雷云解析…", 17, MainActivity.MUTED);
+                            a.body.addView(state);
+                            // POMO 等片源给的是 base64url 磁力，先还原成标准 magnet 再交给迅雷
+                            String decoded = Cms.magnetFromUrl(episode.url);
+                            final String magnet = decoded != null ? decoded : episode.url;
+                            ThunderCloud.resolve(
+                                    a,
+                                    magnet,
+                                    message -> {
+                                        if (ticket == a.generation) state.setText(message);
+                                    },
+                                    new ThunderCloud.Callback() {
+                                        public void onReady(String url, String name, String mime) {
+                                            if (ticket != a.generation) return;
+                                            state.setText("迅雷云解析完成，正在起播…");
+                                            Cms.Episode resolved = new Cms.Episode();
+                                            resolved.name = name;
+                                            resolved.url = url;
+                                            resolved.headers.putAll(episode.headers);
+                                            resolved.headers.put("User-Agent", ThunderCloud.PLAY_UA);
+                                            try {
+                                                resolved.media =
+                                                        new JSONObject(episode.media.toString())
+                                                                .put("mimeType", mime);
+                                            } catch (Exception ignored) {
+                                            }
+                                            if (!a.back.isEmpty()) a.current = a.back.pop();
+                                            openPlayer(a, site, video, resolved);
+                                        }
+
+                                        public void onError(String message) {
+                                            if (ticket != a.generation) return;
+                                            state.setText("迅雷云解析失败：" + message);
+                                            a.addButton(
+                                                    a.body,
+                                                    a.button(
+                                                            "改用本地 P2P 播放",
+                                                            "primary",
+                                                            () -> p2pMagnetPlayer(a, site, video, episode)));
+                                            a.addButton(
+                                                    a.body,
+                                                    a.button("重试", "", () -> cloudMagnetPlayer(a, site, video, episode)));
+                                            a.addButton(
+                                                    a.body,
+                                                    a.button(
+                                                            "重新登录迅雷",
+                                                            "",
+                                                            () -> ThunderLogin.show(
+                                                                    a,
+                                                                    () -> cloudMagnetPlayer(a, site, video, episode))));
+                                        }
+                                    });
+                        }),
+                true);
+    }
+
+    static void p2pMagnetPlayer(
+            MainActivity a, Cms.Site site, Cms.Video video, Cms.Episode episode) {
         a.open(
                 new MainActivity.Screen(
                         () -> {

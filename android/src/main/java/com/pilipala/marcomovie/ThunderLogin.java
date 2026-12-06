@@ -29,6 +29,9 @@ final class ThunderLogin {
 
         final TextView status = a.text("", 13, MainActivity.MUTED);
         status.setPadding(0, dp(a, 6), 0, 0);
+        // 改一个字就把上一次的结果清掉：否则「请输入正确的 11 位手机号」会一直挂在
+        // 屏幕上，号码已经补全了看着还像没生效。
+        phone.addTextChangedListener(clearStatusOnEdit(status));
 
         Button send = pill(a, "发送验证码", false);
         send.setOnClickListener(
@@ -48,6 +51,7 @@ final class ThunderLogin {
         box.addView(send);
 
         final EditText code = field(a, "短信验证码", InputType.TYPE_CLASS_NUMBER);
+        code.addTextChangedListener(clearStatusOnEdit(status));
         box.addView(code);
 
         Button login = pill(a, "登录", true);
@@ -78,6 +82,22 @@ final class ThunderLogin {
                 .setWide(true)
                 .setNegativeButton("关闭", null)
                 .show();
+    }
+
+    /** 输入变化时清空状态行，避免旧提示压着新输入误导用户。 */
+    private static android.text.TextWatcher clearStatusOnEdit(final TextView status) {
+        return new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+            public void afterTextChanged(android.text.Editable s) {
+                if (status.getText().length() > 0) {
+                    status.setTextColor(MainActivity.MUTED);
+                    status.setText("");
+                }
+            }
+        };
     }
 
     private static EditText field(MainActivity a, String hint, int type) {

@@ -63,6 +63,7 @@ final class NetdiskGate {
         String[] hints = {
             "quark", "夸克", "夸父", "ucpan", "uc网盘", "优汐", "baidu", "百度", "嘟嘟",
             "aliyun", "阿里", "阿狸", "115", "天翼", "189", "123pan", "panta", "网盘",
+            "thunder", "xunlei", "迅雷", "雷鲸",
             "云盘", "原画", "原盤", "pan/", "/pan", "netdisk", "clouddrive"
         };
         for (String hint : hints) if (value.contains(hint)) return true;

@@ -78,7 +78,8 @@ final class AccountPanel {
         new DriveSpec("quark", "我的夸父", "夸克网盘", "对应线路：夸父智1 / 夸克4K", "quark", "quarkcookie"),
         new DriveSpec("uc", "我的优汐", "UC网盘", "对应线路：优汐智1 / UC4K", "uccookie", "ucpancookie"),
         new DriveSpec("baidu", "我的嘟嘟", "百度网盘", "对应线路：嘟嘟无限2 / 百度原画", "baidu", "baidupanlogin"),
-        new DriveSpec("ali", "我的阿狸", "阿里云盘", "对应线路：阿狸原画 / 阿里4K", "LoginShow", "aliyuntoken")
+        new DriveSpec("ali", "我的阿狸", "阿里云盘", "对应线路：阿狸原画 / 阿里4K", "LoginShow", "aliyuntoken"),
+        new DriveSpec("thunder", "迅雷云盘", "迅雷网盘", "对应线路：迅雷云盘 / 4K", "thunder", "panxunleiuser")
     };
 
     private AccountPanel() {}
@@ -254,6 +255,9 @@ final class AccountPanel {
                     break;
                 case "ali":
                     names = new String[] {"ali.txt", ".ali", "aliyundrive.txt"};
+                    break;
+                case "thunder":
+                    names = new String[] {"thunder.txt", ".xunlei", "xunlei.txt", "thunder_cookie.txt", "xunlei_cookie.txt", ".xunlei_user.pg"};
                     break;
                 default:
                     return false;

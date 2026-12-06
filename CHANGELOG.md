@@ -1,3 +1,12 @@
+## 2026-12-06 Android 电视 0.6.7 测试版：迅雷云盘接进「网盘登录」入口，修掉选不到迅雷（Android TV 0.6.7 · 版本代码 109）
+
+- [Android 电视 / 盒子 0.6.7](docs/releases/android-tv-v0.6.7-thunder-login.md)
+- **修掉「网盘登录界面选不到迅雷」**：0.6.6 只在「网盘与账号」面板补了迅雷卡片，卡片点进去统一走 `NetdiskLoginScreen`，而那张登录页的 `DRIVES` 仍只有夸克 / UC / 百度 / 阿里四家，`thunder` 找不到就被静默吞掉 —— 迅雷登录入口成了死胡同。现在登录页补上「迅雷云盘（手机号 + 短信验证码）」卡片。
+- **点击分支分流**：迅雷设备码扫码页已被官方下线（`xluser-ssl.xunlei.com/__/auth/device/` 整页 404），所以 `AccountPanel` 与 `NetdiskLoginScreen` 两处的迅雷卡片点击都改为直接 `ThunderLogin.show()`，不再进 `CatPawSettings.openDriveLogin` 的扫码流程；其余四家网盘的扫码逻辑未改动。
+- **卡片文案与登录态分开处理**：新增 `AccountPanel.driveBadge()` / `driveLoggedIn()`，迅雷显示「未登录 · 点击手机号登录」「已登录 · 点击重新登录」，登录态改用 `ThunderCloud.isLoggedIn()`（迅雷凭据存在自己的 `SharedPreferences`，cookie 文件探测永远读不到，之前会一直显示「状态待确认」）；两处 `DriveLoginProbe` 异步探测对迅雷直接跳过，避免把卡片刷回「状态待确认」。
+- **登录页说明同步改写**：页头改为「多数网盘用手机扫码授权；迅雷云盘用手机号 + 短信验证码登录」，步骤 ① ② 不再假设一定是二维码；`driveKeyFromText()` 补 `迅雷` / `xunlei` / `雷鲸` 关键词。
+- **构建与装机**：离线流水线 6m25s 全绿，产物 `Movie-0.6.7-android-tv.apk`，62,605,893 字节，`sha256 a103aa72…cb56`，`versionCode 109`，签名与既有发布一致可覆盖安装；已在 TCL `tc8000_ay30a2`（Android 11）实测：面板迅雷卡片文案正确、可聚焦、点击弹出「迅雷云盘登录」手机号面板，登录页五张卡片齐全。短信验证码需人工输入，云端起播链路待人工确认一次。
+
 ## 2026-12-06 Android 电视 0.6.6 测试版：POMO 磁力播放修复与迅雷云解析磁力（Android TV 0.6.6 · 版本代码 108）
 
 - [Android 电视 / 盒子 0.6.6](docs/releases/android-tv-v0.6.6-thunder.md)

@@ -689,6 +689,8 @@ public final class CatPawHost {
         String text = raw.trim();
         try {
             JSONObject body = new JSONObject(text);
+            String mapped = hostErrorText(body.optString("error", ""), body.optString("phase", ""));
+            if (mapped != null) return mapped;
             for (String field : new String[] {"message", "msg", "tip", "error"}) {
                 String value = body.optString(field, "").trim();
                 if (value.isEmpty() || value.length() > 80 || value.indexOf('{') >= 0) continue;
@@ -700,6 +702,26 @@ public final class CatPawHost {
             if (text.length() <= 80 && text.indexOf('\n') < 0 && text.indexOf('<') < 0)
                 return text;
         }
+        return null;
+    }
+
+    /**
+     * host.cjs answers with terse machine codes such as {@code source_request_failed}. Those
+     * codes used to reach the UI verbatim, which reads like "服务器无法访问" and tells the user
+     * nothing. Translate the ones we know into an actionable sentence.
+     */
+    private static String hostErrorText(String code, String phase) {
+        if (code == null || code.isEmpty()) return null;
+        if ("source_request_timeout".equals(code))
+            return "片源解析超时（磁力/网盘线路需要更长时间），请重试或换一条线路";
+        if ("source_request_failed".equals(code))
+            return "片源解析失败，请重试或换一条线路";
+        if ("source_runtime_unavailable".equals(code)) return "片源插件尚未就绪，请稍后重试";
+        if ("source_init_failed".equals(code)) return "片源初始化失败，请重试";
+        if ("source_response_failed".equals(code)) return "片源没有返回可用数据，请重试";
+        if ("route_not_exposed".equals(code)) return "片源没有开放这条播放接口，无法播放该线路";
+        if ("settings_unavailable".equals(code)) return "片源配置中心暂不可用，请重试";
+        if ("forbidden".equals(code)) return "片源拒绝了本次请求，请重试";
         return null;
     }
 
@@ -1219,7 +1241,17 @@ public final class CatPawHost {
             connection.setRequestMethod(method);
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(8000);
-            connection.setReadTimeout("/api/drpy".equals(logical.getPath()) ? 45000 : 35000);
+            // Play requests must outlive the host's own play budget. Magnet sources spend
+            // tens of seconds resolving torrent metadata before they can answer, so a 35s
+            // read timeout cut the connection before the bundle could ever reply.
+            String logicalQuery = logical.getRawQuery();
+            boolean playRequest =
+                    logicalQuery != null
+                            && (logicalQuery.contains("play=") || logicalQuery.contains("_mm_live="));
+            connection.setReadTimeout(
+                    "/api/drpy".equals(logical.getPath())
+                            ? 45000
+                            : (playRequest ? 155000 : 35000));
             if (body != null) {
                 if (body.length > 4 * 1024 * 1024) throw new IOException("DRPY 请求超过大小限制");
                 connection.setDoOutput(true);
@@ -1255,6 +1287,10 @@ public final class CatPawHost {
                         JSONObject error = new JSONObject(detail);
                         if ("source_request_timeout".equals(error.optString("error"))) {
                             String phase = error.optString("phase");
+                            if (playRequest && "source".equals(phase))
+                                throw new IOException(
+                                        "磁力线路解析超时：这类片源要先连上做种节点才能播放，"
+                                                + "请重试，或在「选集与线路」里换一条线路");
                             throw new IOException("片源" + ("init".equals(phase) ? "初始化"
                                     : "home_vod".equals(phase) ? "推荐列表" : "数据请求")
                                     + "超时，请稍后重试或切换片源");

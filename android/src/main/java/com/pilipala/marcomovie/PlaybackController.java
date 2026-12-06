@@ -388,7 +388,7 @@ final class PlaybackController {
             return;
         }
         if (a.playbackLoading != null) return;
-        showPlaybackLoading(a);
+        showPlaybackLoading(a, loadingBudget(ep));
         PluginDialogStyler.watch(a);
         final int serial = a.playbackResolveSerial, ticket = a.generation;
         submitPlayerResolve(a, ticket, serial,
@@ -702,7 +702,7 @@ final class PlaybackController {
     static void resolveCmsWithParser(
             MainActivity a, Cms.Site s, Cms.Video v, Cms.Episode ep, String preferredPrefix) {
         if (a.playbackLoading != null) return;
-        showPlaybackLoading(a);
+        showPlaybackLoading(a, loadingBudget(ep));
         PluginDialogStyler.watch(a);
         final int serial = a.playbackResolveSerial, ticket = a.generation;
         submitPlayerResolve(a, ticket, serial,
@@ -820,7 +820,19 @@ final class PlaybackController {
         }
     }
 
+    /**
+     * Magnet play spends most of its wall clock waiting for peers to serve torrent metadata,
+     * so the generic 60s parse budget cancelled it before the engine could ever open a stream.
+     */
+    static long loadingBudget(Cms.Episode ep) {
+        return ep != null && Cms.magnetFromUrl(ep.url) != null ? 180000L : 60000L;
+    }
+
     static void showPlaybackLoading(MainActivity a) {
+        showPlaybackLoading(a, 60000L);
+    }
+
+    static void showPlaybackLoading(MainActivity a, long budgetMs) {
         if (a.playbackLoadingTimeout != null) a.ui.removeCallbacks(a.playbackLoadingTimeout);
         a.playbackLoadingFocus = a.getCurrentFocus();
         if (a.markerHost != null) a.markerHost.abort();
@@ -839,7 +851,7 @@ final class PlaybackController {
             if (a.playStatus != null) a.playStatus.setText("解析超时，请更换线路后重试");
             a.toast("解析超时，请更换线路后重试");
         };
-        a.ui.postDelayed(a.playbackLoadingTimeout, 60000L);
+        a.ui.postDelayed(a.playbackLoadingTimeout, Math.max(5000L, budgetMs));
     }
 
     static void clearPlaybackLoading(MainActivity a) {
@@ -880,7 +892,12 @@ final class PlaybackController {
             }
             e.url = LocalProxy.rewrite(e.url);
         }
-        if (e.url != null && e.url.startsWith("magnet:?")) {
+        // Magnet sources answer either with a literal magnet URI or with the bundle's
+        // base64url-encoded magnet. Both must reach the built-in torrent engine; before this
+        // the encoded form fell through to "unsupported protocol" and could never play.
+        String magnet = Cms.magnetFromUrl(e.url);
+        if (magnet != null) {
+            e.url = magnet;
             magnetPlayer(a, s, v, e);
             return;
         }

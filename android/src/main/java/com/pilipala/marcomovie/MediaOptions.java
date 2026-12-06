@@ -25,6 +25,14 @@ final class MediaOptions {
                 && Cms.isMedia(result.optString("playUrl"))) {
             out.url = ProxyAddress.rewrite(result.optString("playUrl").trim());
         }
+        // Magnet sources answer a play request either with a stream or with nothing at all
+        // (the bundle gave up waiting for peers). The episode itself still carries the
+        // magnet, so keep it and let the built-in torrent engine take over instead of
+        // reporting an unsupported protocol.
+        if (out.url.isEmpty() && original != null) {
+            String magnet = Cms.magnetFromUrl(original.url);
+            if (magnet != null) out.url = magnet;
+        }
         if (qualities.length() > 0) {
             for (int i = 0; i < qualities.length(); i++) {
                 JSONObject q = qualities.optJSONObject(i);

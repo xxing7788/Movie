@@ -430,6 +430,38 @@ public final class Cms {
         }
     }
 
+    /**
+     * Resolve a magnet link from whatever a source hands us. Magnet sources (🧲4K原盘 and
+     * friends) do not always emit a literal {@code magnet:?} URI: the node bundle encodes the
+     * magnet as base64url and appends an optional {@code @fileIndex} suffix, so the play result
+     * looked like an unknown protocol and was dropped instead of being streamed.
+     *
+     * @return a {@code magnet:?xt=urn:btih:...} URI, or {@code null} when this is not a magnet.
+     */
+    public static String magnetFromUrl(String value) {
+        if (value == null) return null;
+        String text = value.trim();
+        if (text.isEmpty() || text.length() > 8192) return null;
+        if (text.regionMatches(true, 0, "magnet:?", 0, 8)) return text;
+        // base64url bodies are opaque; require the shape the bundle actually produces.
+        if (!text.matches("[A-Za-z0-9_-]{16,}(?:@\\d{1,6})?")) return null;
+        int at = text.lastIndexOf('@');
+        String body = at > 0 ? text.substring(0, at) : text;
+        try {
+            byte[] raw =
+                    android.util.Base64.decode(
+                            body,
+                            android.util.Base64.URL_SAFE
+                                    | android.util.Base64.NO_PADDING
+                                    | android.util.Base64.NO_WRAP);
+            if (raw.length > 8192) return null;
+            String decoded = new String(raw, "UTF-8").trim();
+            return decoded.regionMatches(true, 0, "magnet:?xt=urn:btih:", 0, 20) ? decoded : null;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
     static boolean sameOrigin(String first, String second) {
         if (!isHttp(first) || !isHttp(second)) return false;
         try {

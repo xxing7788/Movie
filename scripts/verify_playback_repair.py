@@ -345,7 +345,9 @@ def main():
         target.mkdir(parents=True)
         text=(resolve_fixture/'ResolveUiFlow.template').read_text('utf-8')
         text=text.replace('/* ACTUAL_SUBMIT */',category_section(resolve_current,'    static void submitPlayerResolve('))
-        text=text.replace('/* ACTUAL_SHOW */',category_section(source,'    static void showPlaybackLoading('))
+        show_markers=[marker for marker in ('    static void showPlaybackLoading(MainActivity a, long budgetMs)',
+                '    static void showPlaybackLoading(MainActivity a)') if marker in source]
+        text=text.replace('/* ACTUAL_SHOW */','\n'.join(category_section(source,marker) for marker in show_markers))
         text=text.replace('/* ACTUAL_CLEAR */',category_section(source,'    static void clearPlaybackLoading('))
         generated=target/'ResolveUiFlow.java';generated.write_text(text,'utf-8')
         compile_java('compile-'+label,[generated,resolve_fixture/'ResolveUiFlowChecks.java',

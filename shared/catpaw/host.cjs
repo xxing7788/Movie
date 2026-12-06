@@ -688,7 +688,13 @@ if (!isMainThread) {
   }
 
   async function handleRequest(req, res) {
-    const requestDeadline = Date.now() + 30000;
+    // A play call is not a catalogue call. Magnet/torrent sources answer only after the
+    // bundle has resolved torrent metadata, and the bundle itself waits up to 45s for it
+    // before it can reply at all. Capping every request at 30s therefore aborted every
+    // slow-but-valid magnet play with a generic timeout the user could not act on.
+    const playRequest = /[?&](?:play|_mm_live)=/.test(req.url || '') ||
+      /\/stream(?:[?/]|$)/.test(req.url || '');
+    const requestDeadline = Date.now() + (playRequest ? 150000 : 30000);
     req.on('error', () => {}); res.on('error', () => {});
     try {
       if (closing || req.headers.origin || !req.url || !req.url.startsWith('/' + secret + '/')) {

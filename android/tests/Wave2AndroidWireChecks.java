@@ -759,8 +759,8 @@ public final class Wave2AndroidWireChecks {
     private static void testSourceWiringInvariants(Path root) throws Exception {
         Path src = root.resolve("android/src/main/java/com/pilipala/marcomovie");
 
-        // Prefs.KEYS length must remain strictly 46.
-        checkEq(46, Prefs.KEYS.length, "prefs.keys.length46");
+        // Prefs.KEYS length must remain strictly 47.
+        checkEq(47, Prefs.KEYS.length, "prefs.keys.length47");
 
         // TvV17DetailScreen must not use URLDecoder.decode.
         String tvDetail = readUtf8(src.resolve("TvV17DetailScreen.java"));

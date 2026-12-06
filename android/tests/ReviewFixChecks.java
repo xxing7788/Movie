@@ -188,8 +188,8 @@ public final class ReviewFixChecks {
         // to or removed from Prefs.KEYS. Security policy switches (such as EXPERIMENTAL_CSP and
         // ONLY_ALLOW_HTTPS_PLUGINS) are intentionally excluded so backups cannot weaken policy.
         check(
-                Prefs.KEYS.length == 46,
-                "backup settings key table includes TV dock/background/glow, Live HD/merge, TV player style, tunneled playback, and existing appearance settings");
+                Prefs.KEYS.length == 47,
+                "backup settings key table includes TV dock/background/glow, Live HD/merge, TV player style, tunneled playback, thunder cloud cleanup, and existing appearance settings");
         check(
                 Integer.valueOf(3).equals(Prefs.sanitizeSetting(Prefs.PLAYER_ENGINE, 3))
                         && Prefs.sanitizeSetting(Prefs.PLAYER_ENGINE, 4) == null

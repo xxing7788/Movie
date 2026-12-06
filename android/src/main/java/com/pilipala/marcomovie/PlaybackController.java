@@ -961,6 +961,8 @@ final class PlaybackController {
                                     new ThunderCloud.Callback() {
                                         public void onReady(String url, String name, String mime) {
                                             if (ticket != a.generation) return;
+                                            // 云直链真要起播了，登记成「播放中」，退出播放时据此清理
+                                            ThunderCloud.armPlayback(url);
                                             state.setText("迅雷云解析完成，正在起播…");
                                             Cms.Episode resolved = new Cms.Episode();
                                             resolved.name = name;
@@ -2784,6 +2786,9 @@ final class PlaybackController {
         a.touchPlayerGesture = null;
         a.clearLiveNumber();
         savePlaybackHistory(a, true);
+        // 退出播放/切集/播完都走这里：按设置决定是否删掉本次迅雷云添加的条目
+        ThunderCloud.releasePlayback(
+                a, a.prefs != null && a.prefs.getBoolean(Prefs.THUNDER_CLEANUP, false));
         stopEmbySession(a);
         a.miniMode = false;
         a.miniDetails = null;

@@ -107,6 +107,29 @@ final class ThunderCloud {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final AtomicBoolean BUSY = new AtomicBoolean();
 
+    // ---- 播放后清理：只清理「本应用云添加」出来的条目，退出播放时延时删除 ----
+    /** 退出播放后留一点缓冲，期间重新播同一部会撤销删除。 */
+    private static final long CLEANUP_DELAY_MS = 10000L;
+    /** 起播登记超过这个时间还没结束播放，就不再当作本次会话处理。 */
+    private static final long ARMED_TTL_MS = 6 * 60 * 60 * 1000L;
+    /** 失败待重试的条目保留 3 天，避免无限堆积。 */
+    private static final long PENDING_TTL_MS = 3 * 24 * 60 * 60 * 1000L;
+    private static final String PENDING_KEY = "cleanup_pending";
+    private static final Object CLEANUP_LOCK = new Object();
+
+    /** 云解析完成、还没起播的条目。 */
+    private static String boundLink;
+    private static String boundId;
+    private static String boundName;
+
+    /** 已经开始播放的条目，退出播放时按它清理。 */
+    private static String armedId;
+    private static String armedName;
+    private static long armedAt;
+
+    private static Runnable cleanupTask;
+    private static String cleanupTaskId;
+
     private ThunderCloud() {}
 
     // ---------------------------------------------------------------- 凭据
@@ -355,6 +378,8 @@ final class ThunderCloud {
             return;
         }
         final Context app = c.getApplicationContext();
+        // 上次退出播放没删成功的条目，趁这次云解析顺手补删（列表空时是空转）。
+        flushPending(app);
         WORKER.execute(
                 () -> {
                     try {
@@ -474,7 +499,202 @@ final class ThunderCloud {
             return;
         }
         String mime = guessMime(name);
+        // 记下这次云添加的顶层条目：删它等于删掉本次新增的整个项目（原盘是目录）。
+        bindPlayback(link, folderId, name);
         postReady(callback, link, name, mime);
+    }
+
+    // ---------------------------------------------------------------- 播放后清理
+
+    /**
+     * 云解析成功：登记这次云添加出来的条目，等真正起播后转成「播放中」。
+     *
+     * <p>只登记我们自己在 {@code POST /drive/v1/files} 里新建的 entry，用户自己上传的文件永远不会进这条链路。
+     */
+    static void bindPlayback(String link, String entryId, String entryName) {
+        if (TextUtils.isEmpty(entryId)) return;
+        synchronized (CLEANUP_LOCK) {
+            boundLink = link;
+            boundId = entryId;
+            boundName = entryName;
+        }
+        AppLog.i(TAG, "cleanup bind " + entryName + " (" + entryId + ")");
+    }
+
+    /** 这条云直链真的要起播了：从「待播」转为「播放中」，退出播放时才触发清理。 */
+    static void armPlayback(String link) {
+        synchronized (CLEANUP_LOCK) {
+            if (TextUtils.isEmpty(boundId)) return;
+            if (!TextUtils.isEmpty(link) && !link.equals(boundLink)) return;
+            armedId = boundId;
+            armedName = boundName;
+            armedAt = System.currentTimeMillis();
+            boundLink = null;
+            boundId = null;
+            boundName = null;
+            // 之前排着的清理如果就是这一条，说明用户又点回来了，撤销。
+            if (cleanupTask != null && armedId.equals(cleanupTaskId)) {
+                MAIN.removeCallbacks(cleanupTask);
+                cleanupTask = null;
+                cleanupTaskId = null;
+            }
+        }
+        AppLog.i(TAG, "cleanup armed");
+    }
+
+    /**
+     * 播放结束（退出播放、切集、播完都算）：开关打开时延时删除本次云添加的条目。
+     *
+     * @param enabled 设置里「播放结束自动清理迅雷云盘」的值；关闭时只清登记，不动云端
+     */
+    static void releasePlayback(Context c, boolean enabled) {
+        final Context app = c.getApplicationContext();
+        final String id;
+        final String name;
+        synchronized (CLEANUP_LOCK) {
+            if (TextUtils.isEmpty(armedId)) return;
+            if (System.currentTimeMillis() - armedAt > ARMED_TTL_MS) {
+                armedId = null;
+                armedName = null;
+                return;
+            }
+            id = armedId;
+            name = armedName;
+            armedId = null;
+            armedName = null;
+        }
+        if (!enabled) {
+            AppLog.i(TAG, "cleanup skipped (setting off) " + name);
+            return;
+        }
+        final Runnable task = () -> deleteEntry(app, id, name);
+        synchronized (CLEANUP_LOCK) {
+            if (cleanupTask != null) MAIN.removeCallbacks(cleanupTask);
+            cleanupTask = task;
+            cleanupTaskId = id;
+        }
+        MAIN.postDelayed(task, CLEANUP_DELAY_MS);
+        AppLog.i(TAG, "cleanup scheduled in " + (CLEANUP_DELAY_MS / 1000) + "s: " + name);
+    }
+
+    private static void deleteEntry(Context c, String id, String name) {
+        synchronized (CLEANUP_LOCK) {
+            cleanupTask = null;
+            cleanupTaskId = null;
+        }
+        WORKER.execute(
+                () -> {
+                    String error = trash(c, id);
+                    if (error == null) {
+                        AppLog.i(TAG, "cleanup removed " + name + " (" + id + ")");
+                        dropPending(c, id);
+                    } else {
+                        AppLog.w(TAG, "cleanup failed " + name + " (" + id + "): " + error);
+                        addPending(c, id, name);
+                    }
+                });
+    }
+
+    /**
+     * 删除云盘条目：{@code DELETE /drive/v1/files/{id}}。
+     *
+     * <p>该接口要求 x-device-id 与 captcha，captcha action 用 {@code DELETE:/drive/v1/files/{id}}； 万一服务端不认这个
+     * action，再补一次不带 captcha token 的请求。
+     */
+    private static String trash(Context c, String id) {
+        SharedPreferences p = prefs(c);
+        if (!isLoggedIn(c)) return "迅雷未登录";
+        if (!refresh(p)) return "迅雷登录已失效";
+        try {
+            Http r =
+                    api(
+                            p,
+                            "DELETE",
+                            "/drive/v1/files/" + enc(id),
+                            null,
+                            "DELETE:/drive/v1/files/" + id,
+                            null);
+            if (r.status < 300) return null;
+            AppLog.w(TAG, "cleanup delete status=" + r.status + " retry without captcha");
+            Http again =
+                    api(p, "DELETE", "/drive/v1/files/" + enc(id), null, null, null);
+            if (again.status < 300) return null;
+            return apiError(again, "删除云盘文件失败");
+        } catch (Exception e) {
+            return describe(e);
+        }
+    }
+
+    private static JSONArray readPending(SharedPreferences p) {
+        try {
+            JSONArray list = new JSONArray(p.getString(PENDING_KEY, "[]"));
+            return list;
+        } catch (Exception e) {
+            return new JSONArray();
+        }
+    }
+
+    private static void addPending(Context c, String id, String name) {
+        SharedPreferences p = prefs(c);
+        JSONArray list = readPending(p);
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject o = list.optJSONObject(i);
+            if (o != null && id.equals(o.optString("id", ""))) return;
+        }
+        try {
+            JSONObject o = new JSONObject();
+            o.put("id", id);
+            o.put("name", name == null ? "" : name);
+            o.put("ts", System.currentTimeMillis());
+            list.put(o);
+        } catch (Exception ignored) {
+            return;
+        }
+        while (list.length() > 20) list.remove(0);
+        p.edit().putString(PENDING_KEY, list.toString()).apply();
+    }
+
+    private static void dropPending(Context c, String id) {
+        SharedPreferences p = prefs(c);
+        JSONArray list = readPending(p);
+        if (list.length() == 0) return;
+        JSONArray kept = new JSONArray();
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject o = list.optJSONObject(i);
+            if (o == null) continue;
+            if (id.equals(o.optString("id", ""))) continue;
+            kept.put(o);
+        }
+        p.edit().putString(PENDING_KEY, kept.toString()).apply();
+    }
+
+    /** 上次没删成功的条目，下次云解析时顺手补删。 */
+    static void flushPending(Context c) {
+        final Context app = c.getApplicationContext();
+        WORKER.execute(
+                () -> {
+                    SharedPreferences p = prefs(app);
+                    JSONArray list = readPending(p);
+                    if (list.length() == 0) return;
+                    long now = System.currentTimeMillis();
+                    for (int i = 0; i < list.length(); i++) {
+                        JSONObject o = list.optJSONObject(i);
+                        if (o == null) continue;
+                        String id = o.optString("id", "");
+                        if (TextUtils.isEmpty(id)) continue;
+                        if (now - o.optLong("ts", 0) > PENDING_TTL_MS) {
+                            dropPending(app, id);
+                            continue;
+                        }
+                        String error = trash(app, id);
+                        if (error == null) {
+                            AppLog.i(TAG, "cleanup retry removed " + id);
+                            dropPending(app, id);
+                        } else {
+                            AppLog.w(TAG, "cleanup retry failed " + id + ": " + error);
+                        }
+                    }
+                });
     }
 
     private static JSONObject findTask(SharedPreferences p, String taskId) {
@@ -642,7 +862,10 @@ final class ThunderCloud {
             String token = captcha(p, captchaAction);
             if (!TextUtils.isEmpty(token)) headers.put("x-captcha-token", token);
         }
-        return "GET".equals(method) ? get(url, headers) : post(url, body, headers);
+        // DELETE 也要能带空 body 直发，不能被 post() 强制塞成 {}。
+        if ("GET".equals(method)) return get(url, headers);
+        if ("POST".equals(method)) return post(url, body == null ? new JSONObject() : body, headers);
+        return request(method, url, body, headers);
     }
 
     private static String captcha(SharedPreferences p, String action) {

@@ -2569,6 +2569,24 @@ final class SettingsScreen {
     }
 
     void contentRows() {
+        toggle(
+                "播放结束自动清理迅雷云盘",
+                Prefs.THUNDER_CLEANUP,
+                false,
+                null);
+        link(
+                "清理范围",
+                "只删本应用云添加的条目，退出播放或播完 10 秒后移到回收站",
+                "setting-thunder-cleanup-scope",
+                () ->
+                        new AppDialog.Builder(a)
+                                .setTitle("清理范围")
+                                .setMessage(
+                                        "开启后，用迅雷云解析起播的片子会在退出播放（或播完、切集）10 秒后从迅雷云盘移除。\n\n"
+                                                + "只会删除本应用通过磁力云添加新建的那个条目，你自己上传或收藏的文件不会被碰。\n\n"
+                                                + "删除失败会留在待清理列表，下次云解析时自动重试；想恢复可在迅雷云盘回收站里找回。")
+                                .setPositiveButton("知道了", (dialog, which) -> {})
+                                .show());
         link(
                 "金牌影院登录",
                 GoldLoginServer.status(a),

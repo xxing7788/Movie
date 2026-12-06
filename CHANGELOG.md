@@ -1,3 +1,14 @@
+## 2026-12-06 Android 电视 0.6.9 测试版：迅雷云解析后自动清理云盘（可开关）（Android TV 0.6.9 · 版本代码 111）
+
+- [Android 电视 / 盒子 0.6.9](docs/releases/android-tv-v0.6.9-thunder-cleanup.md)
+- **新增设置项**：设置 → 片源与直播 → 「播放结束自动清理迅雷云盘」，默认关闭。打开后，用迅雷云解析起播的片子会在**退出播放 / 播完 / 切集** 10 秒后从迅雷云盘移除；同页新增「清理范围」说明项。
+- **只删自己加的**：`ThunderCloud` 新增 `bindPlayback()` / `armPlayback()` / `releasePlayback()` 三段式登记——云添加拿到 `file_id` 时登记，直链真要起播时才武装（`PlaybackController.onReady` 里比对直链），退出播放才触发清理。用户自己上传、收藏、别人分享的文件不会被碰；解析了但没播的条目也不会被误删。
+- **删除接口**：`DELETE /drive/v1/files/{file_id}`，captcha action 为 `DELETE:/drive/v1/files/{id}`。实测该路径存在（未带凭据返回 `400 invalid_argument`，而非 404/501；`POST .../trash` 与 `DELETE /drive/v1/files` 均为 `501 unimplemented`）。服务端不认 captcha action 时自动重发一次不带 token 的请求。
+- **失败兜底**：删不掉的条目进 `cleanup_pending`（本机 JSON，最多 20 条、保留 3 天），每次云解析开始时 `flushPending()` 补删一次；10 秒内又点回同一个片子会撤销这次清理。
+- **设置持久化**：`Prefs.THUNDER_CLEANUP = "thunder_cleanup_after_play"` 已加入 `Prefs.KEYS`（备份/恢复会带上），键表长度断言 46 → 47（`ReviewFixChecks`、`Wave2AndroidWireChecks` 同步）。
+- **测试夹具**：`PlaybackPublication.template` 补 `Prefs` / `ThunderCloud` 桩类与 `MainActivity.prefs` 字段——`releasePlayer()` 方法体被整段抽出单独编译，新增调用需要同名桩，否则流水线会在 `compile-playback-publication` 阶段失败。
+- **构建与装机**：离线流水线 7m01s 全绿，产物 `Movie-0.6.9-android-tv.apk`，62,609,989 字节，`sha256 50ea3969…8671`，`versionCode 111`，签名与既有发布一致可覆盖安装；已在 TCL `tc8000_ay30a2`（Android 11）实测：设置页显示 `Movie 0.6.9`，开关可点、状态从「关闭」变「开启」、强杀重启后保持「开启」，「清理范围」弹窗文案完整无裁切，全程无 `FATAL EXCEPTION`。真实起播后的自动删除待一次完整「云解析 → 起播 → 退出播放」流程确认（日志关键字 `cleanup bind` / `cleanup armed` / `cleanup scheduled in 10s` / `cleanup removed`）。
+
 ## 2026-12-06 Android 电视 0.6.8 测试版：磁力云端解析找不到原盘文件、P2P 一直等不到分享者（Android TV 0.6.8 · 版本代码 110）
 
 - [Android 电视 / 盒子 0.6.8](docs/releases/android-tv-v0.6.8-magnet-fallback.md)

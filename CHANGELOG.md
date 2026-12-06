@@ -1,10 +1,10 @@
-## 2026-12-06 Android 电视 0.6.5 测试版：POMO 磁力播放修复与迅雷云解析磁力（Android TV 0.6.5 · 版本代码 107）
+## 2026-12-06 Android 电视 0.6.6 测试版：POMO 磁力播放修复与迅雷云解析磁力（Android TV 0.6.6 · 版本代码 108）
 
-- [Android 电视 / 盒子 0.6.5](docs/releases/android-tv-v0.6.5-thunder.md)
+- [Android 电视 / 盒子 0.6.6](docs/releases/android-tv-v0.6.6-thunder.md)
 - **🧲4K 原盘（POMO）磁力播放报「服务器无法访问」根治**：定位到两处叠加原因——POMO 详情页下发的是 **base64url 编码磁力**而非 `magnet:?` 字面量，旧播放入口只认字面量，编码形式永远进不了内置 `MagnetStream`（jlibtorrent）引擎；同时 bundle 等种子元数据 45s + 等节点 8s 起步就要 53s，被宿主 `host.cjs` 30s 预算与 `CatPawHost` 35s 读超时提前掐断。现新增 `Cms.magnetFromUrl()` 统一识别两种磁力形态，并把 `play` / `_mm_live` / `/stream` 请求预算放宽到 150s、读超时 155s、磁力加载遮罩 180s（列表/搜索/详情与普通线路预算不变，仍为 30s / 60s），`MediaOptions` 在 `play` 返回空地址时保留磁力兜底，`CatPawHost` 新增 `hostErrorText()` 把 `source_*` 机器码翻成可操作中文。
 - **迅雷云盘云解析磁力（新增）**：登录迅雷云盘后，磁力可交给云端离线解析后直接起播，不必等做种。新增 `ThunderCloud`（短信登录与 token 刷新、设备签名与 captcha、云添加、任务轮询带百分比进度、列目录挑最大视频、取直链、失败兜底，零第三方依赖）与 `ThunderLogin`（手机号 + 验证码面板，凭据只存电视本机）；`PlaybackController.magnetPlayer` 改为分发器，已登录走云端、失败给「本地 P2P / 重试 / 重新登录」出口，首次播放弹「迅雷云解析（推荐）/ 本地 P2P」并记住选择，原 P2P 实现仅重命名为 `p2pMagnetPlayer`，方法体未改动。协议侧实测确认：云添加入口是 `POST /drive/v1/files` + `upload_type=UPLOAD_TYPE_URL`（`POST /drive/v1/tasks` 返回 501），取直链的 captcha action 为 `GET:/drive/v1/privilege/USER_SECURITY_TOKEN`，播放直链必须带 `AndroidDownloadManager` UA（否则 403），设备码扫码登录已被官方下线（确认页整页 404），只能走短信码。
 - **网盘与账号面板补上迅雷云盘卡片**：新增 `DriveSpec("thunder", …)` 一级卡片并补六种迅雷凭据文件名识别，`NetdiskGate` 线路关键词补 `thunder` / `xunlei` / `迅雷` / `雷鲸`，迅雷线路可正确归类为网盘线（对齐上游 0.6.8 十盘矩阵中与迅雷相关的识别能力，不改播放逻辑）。
-- **构建与回归**：离线流水线（工程检查 → 预检 → 50+ 项 Java 行为回归 → 全量编译 → dex → 签名 → zipalign）6m17s 全绿；产物 `Movie-0.6.5-android-tv.apk`，62,605,893 字节，`sha256 8233c477…770d`，签名与既有发布一致可覆盖安装；构建基于 `origin/main`（`4c90068`）变基后的源码、`git_dirty: false`。真机装机验证待补。
+- **构建与回归**：离线流水线（工程检查 → 预检 → 50+ 项 Java 行为回归 → 全量编译 → dex → 签名 → zipalign）6m17s 全绿；产物 `Movie-0.6.6-android-tv.apk`，62,605,893 字节，`sha256 2e9a2396…8774`，签名与既有发布一致可覆盖安装；构建基于 `origin/main`（`4c90068`）变基后的源码、`git_dirty: false`。真机装机验证待补。
 
 ## 2026-11-22 Android 电视 0.6.1 & 手机/平板 0.6.0：MPV 高画质内核、内置 CPython 3.11、HLS 伪装代理/分块缓存、AList 原生引擎与电视端全面体验升级（Android TV 0.6.1 · Android 手机/平板 0.6.0）
 

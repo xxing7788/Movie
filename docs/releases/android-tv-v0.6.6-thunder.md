@@ -1,6 +1,6 @@
-# Marco Movie Android 电视 / 盒子 0.6.5（测试版）
+# Marco Movie Android 电视 / 盒子 0.6.6（测试版）
 
-发布日期：2026-12-06。应用版本 `0.6.5`（版本代码 `107`）；最低 Android 6 / API 23。本次为测试版更新，只做两件事：根治 🧲4K 原盘（POMO）磁力播放报「服务器无法访问」，以及新增迅雷云盘云解析磁力（登录迅雷后可把磁力交给云端离线，直接起播）。其余播放链路、片源解析与界面未改动。
+发布日期：2026-12-06。应用版本 `0.6.6`（版本代码 `108`）；最低 Android 6 / API 23。0.6.5（107）已作为正式版发布，本次改动不并入已发布版本号，故顺延到 0.6.6。本次为测试版更新，只做两件事：根治 🧲4K 原盘（POMO）磁力播放报「服务器无法访问」，以及新增迅雷云盘云解析磁力（登录迅雷后可把磁力交给云端离线，直接起播）。其余播放链路、片源解析与界面未改动。
 
 ## 本次更新
 
@@ -35,7 +35,7 @@
 
 - **本地协议联调（真实账号，非模拟）**：短信登录 → 云添加 → 轮询 → 列目录 → 取直链 → Range 探测全链路通过；`POST /drive/v1/tasks` 的 501、直链 403 的 UA 依赖、captcha action 三项均为实测踩坑结论。
 - **自动化构建与回归校验**（源码已变基至 `origin/main` 的 `4c90068`，构建时 `git_dirty: false`）：仓库自带离线流水线（工程检查 → 预检 → 50+ 项 Java 行为回归，含 ResolveUiFlow、HlsVodPrefetch 92 项、api23 回调检查 → 全量编译 → dex → 签名 → zipalign 校验）**6m17s 全绿**。
-  - 产物：`Movie-0.6.5-android-tv.apk`，`62,605,893` 字节，`sha256 8233c477794d5055aa94f8c4c9849414283ee820cc6f36d0f39e9bdb6ea3770d`；
+  - 产物：`Movie-0.6.6-android-tv.apk`，`62,605,893` 字节，`sha256 2e9a239662eebb354faada2d9c06542c0d42cd748fe26480c228483b5f618774`；
   - 签名：`signature_verified: true`、`zipalign_verified: true`，签名 sha256 `7fa0b67512ddc7bfc75af7c45d5290d893b9bac899e961ab6990a4dd3ff55be2`，与既有发布一致，可 `adb install -r` 覆盖安装；
   - 包内实证：`assets/catpaw/host.cjs` 含 `(playRequest ? 150000 : 30000)`；`classes2.dex` 含 `magnetFromUrl` / `loadingBudget` / `hostErrorText` / `ThunderCloud` / `ThunderLogin` / `UPLOAD_TYPE_URL`。
 - **未覆盖**：真机（电视）装机验证。构建机与电视不在同一网络时段内完成，登录面板与云端起播需装机后人工点一次确认。

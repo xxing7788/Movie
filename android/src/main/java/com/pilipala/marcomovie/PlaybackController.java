@@ -872,6 +872,11 @@ final class PlaybackController {
     }
 
     static void openPlayer(MainActivity a, Cms.Site s, Cms.Video v, Cms.Episode e) {
+        // 诊断：确认这一条到底来自哪个片源/线路，以及交给播放器的原始地址形态。
+        AppLog.w("PlaybackSource", "site=" + (s == null ? "?" : s.key)
+                + " requiresParser=" + (s != null && s.requiresParser)
+                + " ep=" + (e == null ? "?" : e.name)
+                + " url=" + MoviePlayer.briefUrl(e == null ? null : e.url));
         if (e.url != null) {
             e.url = e.url.trim();
             if (e.url.startsWith("//")) {
@@ -968,7 +973,9 @@ final class PlaybackController {
                                             resolved.name = name;
                                             resolved.url = url;
                                             resolved.headers.putAll(episode.headers);
-                                            resolved.headers.put("User-Agent", ThunderCloud.PLAY_UA);
+                                            // 用云解析握手时实测可通的 UA，避免 CDN 回 403
+                                            resolved.headers.put(
+                                                    "User-Agent", ThunderCloud.playUserAgent());
                                             try {
                                                 resolved.media =
                                                         new JSONObject(episode.media.toString())
@@ -1034,6 +1041,12 @@ final class PlaybackController {
                                                             int suggested,
                                                             MagnetStream.Selection selection) {
                                                         if (ticket != a.generation) return;
+                                                        // 单文件种子（磁力片源多数如此）没有可选项，
+                                                        // 直接起播，省掉一次多余的弹窗确认。
+                                                        if (files.size() == 1) {
+                                                            selection.select(0);
+                                                            return;
+                                                        }
                                                         String[] names = new String[files.size()];
                                                         for (int i = 0; i < names.length; i++)
                                                             names[i] = files.get(i).name;
@@ -1471,6 +1484,9 @@ final class PlaybackController {
                     sessionOwner.submit(PLAYER_INIT,
                             () -> {
                                 MoviePlayer candidate = null;
+                                // 起播慢提示只弹一次（404 快失败与请求挂起两条路径共用）。
+                                final java.util.concurrent.atomic.AtomicBoolean slowHintShown =
+                                        new java.util.concurrent.atomic.AtomicBoolean();
                                 try {
                                     if (session != a.playbackSession) return;
                                     Map<String, String> mediaHeaders =
@@ -1508,6 +1524,33 @@ final class PlaybackController {
                                                                             ? MoviePlayer.createIjk(
                                                                                     a)
                                                                             : new MoviePlayer(a);
+                                    // 磁力/种子片源等太久时给一条能照做的提示：返回即能换线路。
+                                    // 注意此时 ep.url 已被换成 catpaw 的 /spider/<站点>/<版本>/stream，
+                                    // 不再是 magnet:，所以还要看站点与代理路径。
+                                    final String waitProbe =
+                                            (s == null ? "" : String.valueOf(s.key))
+                                                            .toLowerCase(java.util.Locale.ROOT)
+                                                    + " "
+                                                    + (ep.url == null ? "" : ep.url);
+                                    final boolean magnetWait =
+                                            Cms.magnetFromUrl(ep.url) != null
+                                                    || waitProbe.contains("pomo")
+                                                    || waitProbe.contains("/spider/");
+                                    MoviePlayer.torrentWaitSlowHint =
+                                            magnetWait
+                                                    ? () -> {
+                                                        if (!slowHintShown.compareAndSet(false, true))
+                                                            return;
+                                                        a.ui.post(
+                                                                () -> {
+                                                                    if (a.playStatus != null)
+                                                                        a.playStatus.setText(
+                                                                                "片源还在准备，可按返回键切换到其他线路");
+                                                                    a.toast(
+                                                                            "片源还在准备，可按返回键切换到其他线路");
+                                                                });
+                                                    }
+                                                    : null;
                                     String rawPlayUrl =
                                             Cms.isHttp(ep.url) ? Cms.normalizeHttp(ep.url) : ep.url;
                                     String playUrl = rawPlayUrl;
@@ -2209,6 +2252,28 @@ final class PlaybackController {
                                                             return true;
                                                         });
                                                 a.playStatus.setText("正在加载播放…");
+                                                // 磁力源可能整段请求挂起（不是 404），
+                                                // 所以再用 20 秒超时兜底提示一次。
+                                                if (magnetWait) {
+                                                    final Runnable slowHint =
+                                                            () -> {
+                                                                if (ticket != a.generation
+                                                                        || session
+                                                                                != a.playbackSession
+                                                                        || a.prepared
+                                                                        || !slowHintShown
+                                                                                .compareAndSet(
+                                                                                        false,
+                                                                                        true))
+                                                                    return;
+                                                                if (a.playStatus != null)
+                                                                    a.playStatus.setText(
+                                                                            "片源还在准备，可按返回键切换到其他线路");
+                                                                a.toast(
+                                                                        "片源还在准备，可按返回键切换到其他线路");
+                                                            };
+                                                    a.ui.postDelayed(slowHint, 20000L);
+                                                }
                                                 ready.prepareAsync();
                                                 monitorPlayback(a, ticket, session, ready, s, v, ep,
                                                         new PlaybackHealth(SystemClock.elapsedRealtime()));
@@ -2772,6 +2837,8 @@ final class PlaybackController {
     }
 
     static void releasePlayer(MainActivity a) {
+        // 离开播放页就把磁力等待提示摘掉，避免残留回调打到别的页面上。
+        MoviePlayer.torrentWaitSlowHint = null;
         // Invalidate BEFORE release: queued init/native/surface callbacks may still arrive.
         a.playbackSession++;
         a.playbackLifecycle.invalidate();

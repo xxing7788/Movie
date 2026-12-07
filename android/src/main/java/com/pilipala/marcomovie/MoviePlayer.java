@@ -167,6 +167,8 @@ public class MoviePlayer {
     private volatile boolean readySent;
     private boolean unsupportedVideo, hdrVideo, unsupportedDvProfile5;
     private volatile boolean released;
+    /** 磁力片源等太久时的提示回调；同一时刻只有一个播放实例，播放结束由外部清空。 */
+    static volatile Runnable torrentWaitSlowHint;
     private int preparation;
     private volatile RequestScope probeScope;
     private long prepareStarted, firstFrameMs = -1;
@@ -475,6 +477,10 @@ public class MoviePlayer {
                                 @Override
                                 public void onPlayerError(PlaybackException error) {
                                     if (released) return;
+                                    AppLog.w("PlaybackError", "code=" + error.errorCode
+                                            + " uri=" + briefUrl(uri == null ? null : uri.toString())
+                                            + " cause=" + error.getCause()
+                                            + " body=" + errorBody(error));
                                     if (!hlsFallbackAttempted
                                             && uri != null
                                             && mediaSourceFactory != null) {
@@ -882,6 +888,43 @@ public class MoviePlayer {
                 });
     }
 
+/** 诊断用：只保留协议/主机/路径，查询串仅留键名，避免把播放令牌写进日志。 */
+/** 只取前 300 字节，够看清片源返回的错误码，又不至于把整页 HTML 写进日志。 */
+    static String errorBody(Throwable error) {
+        Throwable cause = error;
+        for (int i = 0; i < 4 && cause != null; i++) {
+            if (cause instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
+                byte[] body = ((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) cause).responseBody;
+                if (body == null || body.length == 0) return "";
+                int n = Math.min(300, body.length);
+                try {
+                    return new String(body, 0, n, "UTF-8").replace('\n', ' ').replace('\r', ' ');
+                } catch (Exception ignored) {
+                    return "<".concat(String.valueOf(body.length)).concat(" bytes>");
+                }
+            }
+            cause = cause.getCause();
+        }
+        return "";
+    }
+
+    static String briefUrl(String raw) {
+        if (raw == null) return "null";
+        String u = raw.trim();
+        boolean local = u.startsWith("http://127.0.0.1") || u.startsWith("http://localhost");
+        int q = u.indexOf('?');
+        String head = q < 0 ? u : u.substring(0, q);
+        if (head.length() > 200) head = head.substring(0, 200) + "…";
+        if (q < 0) return head;
+        if (local) return u.length() > 400 ? u.substring(0, 400) : u;
+        StringBuilder sb = new StringBuilder(head).append('?');
+        for (String pair : u.substring(q + 1).split("&")) {
+            int eq = pair.indexOf('=');
+            sb.append(eq < 0 ? pair : pair.substring(0, eq)).append('&');
+        }
+        return sb.toString();
+    }
+
     private void startExoPrepare(
             Uri address,
             Map<String, String> requestHeaders,
@@ -889,6 +932,9 @@ public class MoviePlayer {
             String resolvedMime,
             int ticket) {
         if (released || (scope != null && scope.cancelled) || ticket != preparation) return;
+        // 诊断：403/404 到底打在哪个地址上，日志里必须能看到。
+        AppLog.w("PlaybackUrl", "open " + briefUrl(address == null ? null : address.toString())
+                + " headers=" + requestHeaders.keySet());
         try {
             String userAgent =
                     options.optBoolean("live", false) ? Cms.USER_AGENT : defaultUserAgent(context);
@@ -1963,6 +2009,15 @@ public class MoviePlayer {
         static final String HEADER_CHUNKED_CLIENT = "X-Movie-Chunked-Client";
         static final int MAX_CHUNK_RETRIES = 3;
         private static final long[] CHUNK_RETRY_BACKOFF_MS = {250L, 600L, 1200L};
+        // 磁力片源（POMO 这类）在种子拿到数据前会对 /stream 直接回 404 "file not ready"。
+        // 这不是错误而是"还在缓冲"，按普通 4xx 处理会让播放器 4 秒内就放弃并弹错，
+        // 所以这条单独给一份长等待预算：2.5s × 24 ≈ 60s。
+        static final int MAGNET_NOT_READY_RETRIES = 24;
+        private static final long MAGNET_NOT_READY_BACKOFF_MS = 2500L;
+        // 等满 20 秒还没数据，就提示一次「可换线路」，别让用户对着转圈干等。
+        static final long SLOW_TORRENT_HINT_MS = 20000L;
+        private long torrentWaitStarted;
+        private boolean torrentWaitHintFired;
 
         static final class Factory implements androidx.media3.datasource.DataSource.Factory {
             private final androidx.media3.datasource.DataSource.Factory innerFactory;
@@ -2018,6 +2073,7 @@ public class MoviePlayer {
             if (error == null || Thread.currentThread().isInterrupted()) return false;
             if (isSocketTimeout(error)) return true;
             if (error instanceof java.io.InterruptedIOException) return false;
+            if (isFileNotReady(error)) return true;
             if (error
                     instanceof
                     androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
@@ -2028,6 +2084,56 @@ public class MoviePlayer {
                 return code == 408 || code == 429 || (code >= 500 && code < 600);
             }
             return error instanceof java.io.IOException;
+        }
+
+        /** 片源明确表示"文件还没准备好"，属于可等待状态，不是终态错误。 */
+        static boolean isFileNotReady(Throwable error) {
+            if (!(error
+                    instanceof
+                    androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException))
+                return false;
+            androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException http =
+                    (androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) error;
+            if (http.responseCode != 404 && http.responseCode != 503) return false;
+            byte[] body = http.responseBody;
+            if (body == null || body.length == 0) return false;
+            try {
+                String text =
+                        new String(body, 0, Math.min(120, body.length), "UTF-8")
+                                .toLowerCase(java.util.Locale.ROOT);
+                return text.contains("not ready")
+                        || text.contains("not_ready")
+                        || text.contains("preparing");
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+
+        /** 磁力片源连续等不到数据时，超过 20 秒提示一次；本次播放只提示一次。 */
+        private void maybeHintSlowTorrent() {
+            if (torrentWaitHintFired) return;
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (torrentWaitStarted == 0) torrentWaitStarted = now;
+            if (now - torrentWaitStarted < SLOW_TORRENT_HINT_MS) return;
+            torrentWaitHintFired = true;
+            Runnable hint = torrentWaitSlowHint;
+            if (hint != null) {
+                try {
+                    hint.run();
+                } catch (RuntimeException ignored) {
+                    // 提示失败不影响播放重试。
+                }
+            }
+        }
+
+        private static void sleepMagnetBackoff() throws java.io.IOException {
+            try {
+                Thread.sleep(MAGNET_NOT_READY_BACKOFF_MS);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                throw new java.io.InterruptedIOException(
+                        "Interrupted while waiting for torrent data");
+            }
         }
 
         private static void sleepRetryBackoff(int attempt) throws java.io.IOException {
@@ -2074,7 +2180,7 @@ public class MoviePlayer {
 
             boolean started = startupState == null || startupState.isPlaybackStarted();
             java.io.IOException lastError = null;
-            for (int attempt = 0; attempt <= MAX_CHUNK_RETRIES; attempt++) {
+            for (int attempt = 0; attempt <= MAGNET_NOT_READY_RETRIES; attempt++) {
                 try {
                     long innerLen = inner.open(buildChunkSpec(spec, currentPos));
                     innerOpen = true;
@@ -2105,11 +2211,19 @@ public class MoviePlayer {
                 } catch (java.io.IOException e) {
                     closeInnerQuietly();
                     lastError = e;
-                    int maxRetries = resolveOpenMaxRetries(currentPos, started, e);
+                    // 磁力还在缓冲时给足等待，别让一次 "file not ready" 直接判死。
+                    boolean notReady = isFileNotReady(e);
+                    int maxRetries =
+                            notReady
+                                    ? MAGNET_NOT_READY_RETRIES
+                                    : resolveOpenMaxRetries(currentPos, started, e);
                     if (attempt >= maxRetries || !isRetryableChunkError(e)) {
                         throw e;
                     }
-                    sleepRetryBackoff(attempt);
+                    if (notReady) {
+                        maybeHintSlowTorrent();
+                        sleepMagnetBackoff();
+                    } else sleepRetryBackoff(attempt);
                 } catch (RuntimeException e) {
                     closeInnerQuietly();
                     throw e;
@@ -2198,7 +2312,8 @@ public class MoviePlayer {
 
         private boolean openNextChunk() throws java.io.IOException {
             java.io.IOException lastError = null;
-            for (int attempt = 0; attempt <= MAX_CHUNK_RETRIES; attempt++) {
+            int limit = MAX_CHUNK_RETRIES;
+            for (int attempt = 0; attempt <= MAGNET_NOT_READY_RETRIES; attempt++) {
                 closeInnerQuietly();
                 long innerLen;
                 try {
@@ -2211,18 +2326,26 @@ public class MoviePlayer {
                         return false;
                     }
                     lastError = e;
-                    if (attempt >= MAX_CHUNK_RETRIES || !isRetryableChunkError(e)) {
+                    if (isFileNotReady(e)) limit = MAGNET_NOT_READY_RETRIES;
+                    if (attempt >= limit || !isRetryableChunkError(e)) {
                         throw e;
                     }
-                    sleepRetryBackoff(attempt);
+                    if (isFileNotReady(e)) {
+                        maybeHintSlowTorrent();
+                        sleepMagnetBackoff();
+                    } else sleepRetryBackoff(attempt);
                     continue;
                 } catch (java.io.IOException e) {
                     closeInnerQuietly();
                     lastError = e;
-                    if (attempt >= MAX_CHUNK_RETRIES || !isRetryableChunkError(e)) {
+                    if (isFileNotReady(e)) limit = MAGNET_NOT_READY_RETRIES;
+                    if (attempt >= limit || !isRetryableChunkError(e)) {
                         throw e;
                     }
-                    sleepRetryBackoff(attempt);
+                    if (isFileNotReady(e)) {
+                        maybeHintSlowTorrent();
+                        sleepMagnetBackoff();
+                    } else sleepRetryBackoff(attempt);
                     continue;
                 }
                 try {

@@ -45,6 +45,7 @@ final class VideoOutput {
     static void setWindowHdrMode(MainActivity a, boolean hdr) { a.hdrOff = !hdr; }
 }
 final class MoviePlayer {
+    static Runnable torrentWaitSlowHint;
     int released, surfaces, sizes;
     void release() { released++; }
     void setSurface(Surface surface) { surfaces++; }

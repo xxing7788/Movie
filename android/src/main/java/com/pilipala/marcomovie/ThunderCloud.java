@@ -38,6 +38,21 @@ final class ThunderCloud {
     static final String PLAY_UA =
             "AndroidDownloadManager/10 (Linux; U; Android 10; Android Build/unknown)";
 
+    /** 直链握手时依次尝试的 UA；实际可用的那个会写进 {@link #playUa} 交给播放器。 */
+    private static final String[] PROBE_UAS = {
+        PLAY_UA,
+        "ANDROID-com.xunlei.downloadprovider/25.0.6.30 (Linux; U; Android 10; Android/10)",
+        Cms.SAFARI_USER_AGENT,
+        "",
+    };
+
+    private static volatile String playUa = PLAY_UA;
+
+    /** 本次云解析握手成功的 UA，播放器必须带上它，否则 CDN 会回 403。 */
+    static String playUserAgent() {
+        return playUa;
+    }
+
     private static final String CLIENT_ID = "Xp6vsxz_7IYVw2BB";
     private static final String CLIENT_SECRET = "Xp6vsy4tN9toTVdMSpomVdXpRmES";
     private static final String PKG = "com.xunlei.downloadprovider";
@@ -110,6 +125,9 @@ final class ThunderCloud {
     // ---- 播放后清理：只清理「本应用云添加」出来的条目，退出播放时延时删除 ----
     /** 退出播放后留一点缓冲，期间重新播同一部会撤销删除。 */
     private static final long CLEANUP_DELAY_MS = 10000L;
+
+    /** 起播后这段时间内的 release 视为「解析页被播放器替换」，不算退出播放。 */
+    private static final long ARM_GRACE_MS = 8000L;
     /** 起播登记超过这个时间还没结束播放，就不再当作本次会话处理。 */
     private static final long ARMED_TTL_MS = 6 * 60 * 60 * 1000L;
     /** 失败待重试的条目保留 3 天，避免无限堆积。 */
@@ -499,9 +517,59 @@ final class ThunderCloud {
             return;
         }
         String mime = guessMime(name);
+        // 直链握手：CDN 对 UA 很挑，先用几个候选 UA 各发一个 2 字节 Range 探一下，
+        // 挑第一个能通的交给播放器；全部被拒就报清楚原因，而不是让播放器弹一个裸 403。
+        String probeError = probePlayUa(link);
+        if (probeError != null) {
+            postError(callback, probeError);
+            return;
+        }
         // 记下这次云添加的顶层条目：删它等于删掉本次新增的整个项目（原盘是目录）。
         bindPlayback(link, folderId, name);
         postReady(callback, link, name, mime);
+    }
+
+    /**
+     * 用候选 UA 探测直链是否可读，成功时把可用 UA 写进 {@link #playUa}。
+     *
+     * @return null 表示可用；否则是给用户看的失败原因
+     */
+    private static String probePlayUa(String link) {
+        int last = -1;
+        for (String ua : PROBE_UAS) {
+            int status = probeLink(link, ua);
+            AppLog.w(TAG, "link probe ua=\"" + ua + "\" status=" + status);
+            if (status == 200 || status == 206 || status == 301 || status == 302) {
+                playUa = ua;
+                return null;
+            }
+            last = status;
+        }
+        playUa = PLAY_UA;
+        if (last == 401 || last == 403) {
+            return "迅雷直链被拒绝（403）。多为账号没有 4K / 原画播放权限，或该文件云端仍在处理；"
+                    + "可改用本地 P2P，或换非 4K 的片源";
+        }
+        return "迅雷直链不可用（HTTP " + last + "），可稍后重试或改用本地 P2P";
+    }
+
+    /** 只发一个 2 字节 Range 请求拿状态码，不读响应体（原盘动辄几 GB）。 */
+    private static int probeLink(String link, String ua) {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(link).openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(12000);
+            conn.setReadTimeout(12000);
+            conn.setInstanceFollowRedirects(false);
+            if (!TextUtils.isEmpty(ua)) conn.setRequestProperty("user-agent", ua);
+            conn.setRequestProperty("range", "bytes=0-1");
+            return conn.getResponseCode();
+        } catch (Exception e) {
+            return -1;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
     }
 
     // ---------------------------------------------------------------- 播放后清理
@@ -518,7 +586,7 @@ final class ThunderCloud {
             boundId = entryId;
             boundName = entryName;
         }
-        AppLog.i(TAG, "cleanup bind " + entryName + " (" + entryId + ")");
+        AppLog.w(TAG, "cleanup bind " + entryName + " (" + entryId + ")");
     }
 
     /** 这条云直链真的要起播了：从「待播」转为「播放中」，退出播放时才触发清理。 */
@@ -539,7 +607,7 @@ final class ThunderCloud {
                 cleanupTaskId = null;
             }
         }
-        AppLog.i(TAG, "cleanup armed");
+        AppLog.w(TAG, "cleanup armed");
     }
 
     /**
@@ -553,9 +621,16 @@ final class ThunderCloud {
         final String name;
         synchronized (CLEANUP_LOCK) {
             if (TextUtils.isEmpty(armedId)) return;
-            if (System.currentTimeMillis() - armedAt > ARMED_TTL_MS) {
+            long age = System.currentTimeMillis() - armedAt;
+            if (age > ARMED_TTL_MS) {
                 armedId = null;
                 armedName = null;
+                return;
+            }
+            // 解析页被播放器替换时也会走一次 releasePlayer：那次不是真的退出播放，
+            // 几百毫秒内就把条目删掉会把还在缓冲的片子掐死。保留登记，等真正退出再清。
+            if (age < ARM_GRACE_MS) {
+                AppLog.w(TAG, "cleanup release ignored (" + age + "ms after arm)");
                 return;
             }
             id = armedId;
@@ -564,7 +639,7 @@ final class ThunderCloud {
             armedName = null;
         }
         if (!enabled) {
-            AppLog.i(TAG, "cleanup skipped (setting off) " + name);
+            AppLog.w(TAG, "cleanup skipped (setting off) " + name);
             return;
         }
         final Runnable task = () -> deleteEntry(app, id, name);
@@ -574,7 +649,7 @@ final class ThunderCloud {
             cleanupTaskId = id;
         }
         MAIN.postDelayed(task, CLEANUP_DELAY_MS);
-        AppLog.i(TAG, "cleanup scheduled in " + (CLEANUP_DELAY_MS / 1000) + "s: " + name);
+        AppLog.w(TAG, "cleanup scheduled in " + (CLEANUP_DELAY_MS / 1000) + "s: " + name);
     }
 
     private static void deleteEntry(Context c, String id, String name) {
@@ -586,7 +661,7 @@ final class ThunderCloud {
                 () -> {
                     String error = trash(c, id);
                     if (error == null) {
-                        AppLog.i(TAG, "cleanup removed " + name + " (" + id + ")");
+                        AppLog.w(TAG, "cleanup removed " + name + " (" + id + ")");
                         dropPending(c, id);
                     } else {
                         AppLog.w(TAG, "cleanup failed " + name + " (" + id + "): " + error);
@@ -688,7 +763,7 @@ final class ThunderCloud {
                         }
                         String error = trash(app, id);
                         if (error == null) {
-                            AppLog.i(TAG, "cleanup retry removed " + id);
+                            AppLog.w(TAG, "cleanup retry removed " + id);
                             dropPending(app, id);
                         } else {
                             AppLog.w(TAG, "cleanup retry failed " + id + ": " + error);

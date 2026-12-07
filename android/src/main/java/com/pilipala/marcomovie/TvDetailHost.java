@@ -81,6 +81,48 @@ final class TvDetailHost {
         return new int[] {line, page};
     }
 
+    /** 磁力/迅雷片源：详情页前台才露出「看完自动删云盘」，普通 HTTP 线路一律不碰。 */
+    static boolean hasMagnetEpisodes(Cms.Video v) {
+        if (v == null || v.lines == null) return false;
+        for (Cms.Line line : v.lines) {
+            if (line == null || line.episodes == null) continue;
+            for (Cms.Episode ep : line.episodes) {
+                if (ep != null && Cms.magnetFromUrl(ep.url) != null) return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean looksLikeMagnetSite(Cms.Site site) {
+        if (site == null) return false;
+        String probe =
+                (String.valueOf(site.key) + " " + String.valueOf(site.name))
+                        .toLowerCase(java.util.Locale.ROOT);
+        return probe.contains("pomo")
+                || probe.contains("magnet")
+                || probe.contains("thunder")
+                || probe.contains("磁力")
+                || probe.contains("原盘");
+    }
+
+    static void bindCleanupChip(
+            MainActivity a, Cms.Site site, Cms.Video video, TvV17DetailScreen ui) {
+        if (a == null || ui == null) return;
+        boolean magnet = hasMagnetEpisodes(video) || looksLikeMagnetSite(site);
+        if (!magnet) {
+            ui.setCleanupToggle(false, false, null);
+            return;
+        }
+        ui.setCleanupToggle(
+                true,
+                a.prefs.getBoolean(Prefs.THUNDER_CLEANUP, false),
+                () -> {
+                    boolean next = !a.prefs.getBoolean(Prefs.THUNDER_CLEANUP, false);
+                    a.prefs.edit().putBoolean(Prefs.THUNDER_CLEANUP, next).apply();
+                    ui.setCleanupState(next);
+                });
+    }
+
     static String formatHistoryCaption(
             MainActivity a, WatchHistory.Entry bookmark, String episodeFileCaption) {
         if (bookmark == null) return "";
@@ -385,6 +427,7 @@ final class TvDetailHost {
                         });
         holder[0] = ui;
         if (activeBookmark[0] != null) ui.setBookmark(activeBookmark[0]);
+        bindCleanupChip(a, site, initialVideo, ui);
 
         // Mount immediately so entering detail is instant (zero blank "正在加载影片详情…" screen)
         a.root.removeView(a.scroll);
@@ -441,6 +484,7 @@ final class TvDetailHost {
                             buildEpisodesButtonLabel(resolved, sel[0]),
                             fileCap,
                             histCap);
+                    bindCleanupChip(a, site, resolved, ui);
                     if (!playable) {
                         // A netdisk detail can resolve with metadata yet no playable lines
                         // because the drive credential is missing. Offer the login entry.
@@ -886,6 +930,7 @@ final class TvDetailHost {
                                             buildEpisodesButtonLabel(loaded, sel[0]),
                                             fileCap,
                                             histCap);
+                                    bindCleanupChip(a, picked.site, loaded, ui);
                                     ui.setLoadingStatus("");
                                     if (matches.size() > 1 && openSourcePickerRef[0] != null) {
                                         ui.setSourceSwitchAction(

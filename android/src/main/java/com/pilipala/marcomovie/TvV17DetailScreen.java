@@ -55,6 +55,7 @@ final class TvV17DetailScreen {
     final Button episodesBtn;
     final Button seasonsBtn;
     final Button switchSourceBtn;
+    final Button cleanupChip;
     final Button favorite;
     final TextView episodeFileView;
     final TextView historyView;
@@ -71,6 +72,7 @@ final class TvV17DetailScreen {
     private final LinearLayout castRow;
     private Runnable seasonsAction;
     private Runnable switchSourceAction;
+    private Runnable cleanupAction;
     private ImmersivePoster.SubjectDetails officialDetails;
     private int detectedSeasonCount;
     private double resolvedDouban = 0.0;
@@ -295,6 +297,25 @@ final class TvV17DetailScreen {
         swLp.leftMargin = a.dp(12);
         buttons.addView(switchSourceBtn, swLp);
 
+        // 「看完自动删迅雷云盘」直接放在播放按钮旁：磁力/迅雷片源才有，点一下即切。
+        cleanupChip =
+                DetailScreen.glassNavButton(
+                        a,
+                        "☁ 看完自动删 · 关",
+                        "detail-cleanup-toggle",
+                        false,
+                        () -> {
+                            if (cleanupAction != null) cleanupAction.run();
+                        });
+        cleanupChip.setId(View.generateViewId());
+        cleanupChip.setVisibility(View.GONE);
+        cleanupChip.setSingleLine(true);
+        cleanupChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        cleanupChip.setPadding(a.dp(18), a.dp(10), a.dp(18), a.dp(10));
+        LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(-2, a.dp(46));
+        chipLp.leftMargin = a.dp(12);
+        buttons.addView(cleanupChip, chipLp);
+
         // 5. Small subtitle beneath Play/Episodes showing last played route resource name (+
         // progress)
         episodeFileView =
@@ -427,6 +448,7 @@ final class TvV17DetailScreen {
         episodesBtn.setNextFocusUpId(abovePlayId);
         seasonsBtn.setNextFocusUpId(abovePlayId);
         switchSourceBtn.setNextFocusUpId(abovePlayId);
+        cleanupChip.setNextFocusUpId(abovePlayId);
         synopsisMoreBtn.setNextFocusUpId(favorite.getId());
         synopsisMoreBtn.setNextFocusDownId(play.isEnabled() ? play.getId() : View.NO_ID);
         favorite.setNextFocusUpId(back.getId());
@@ -482,6 +504,26 @@ final class TvV17DetailScreen {
             seasonsBtn.setVisibility(View.VISIBLE);
         }
         wireHeroFocus();
+    }
+
+    /** 前台直连的云盘清理开关：只在磁力/迅雷片源出现，普通线路完全不受影响。 */
+    void setCleanupToggle(boolean visible, boolean on, Runnable action) {
+        this.cleanupAction = action;
+        if (!visible || action == null) {
+            cleanupChip.setVisibility(View.GONE);
+        } else {
+            cleanupChip.setText(cleanupLabel(on));
+            cleanupChip.setVisibility(View.VISIBLE);
+        }
+        wireHeroFocus();
+    }
+
+    void setCleanupState(boolean on) {
+        if (cleanupChip.getVisibility() == View.VISIBLE) cleanupChip.setText(cleanupLabel(on));
+    }
+
+    static String cleanupLabel(boolean on) {
+        return on ? "☁ 看完自动删 · 开" : "☁ 看完自动删 · 关";
     }
 
     void setSourceSwitchAction(String label, Runnable action) {

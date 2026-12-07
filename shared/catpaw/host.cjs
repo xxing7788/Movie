@@ -755,7 +755,13 @@ if (!isMainThread) {
         isSafeProxyTail(normalizedPath.slice(1)) &&
         Boolean(canonicalPath && runtimes.get(hash)?.playedPaths?.has(canonicalPath));
       const mediaProxy = spiderProxy || standardProxy || grantedPlayback;
-      if (!mediaProxy && !/^\/(t4(?:\?|$)|_live$|live(?:[/?]|$)|api\/|videos\/|stream\.)/.test(resource)) {
+      // 磁力/种子片源的播放地址由片源 bundle 自己出流：
+      //   顶层形态  `<hash>/stream?ih=...`
+      //   POMO 等   `<hash>/spider/<site>/<ver>/stream?ih=...`
+      // 旧白名单只放行 `stream.<ext>`（HLS 分段），这两条都会落到下面的 route_not_exposed
+      // 403——播放器拿到的是一条必然 403 的本机地址。只额外放行 stream 这一条子路由，
+      // website/config/admin 仍然拒绝。
+      if (!mediaProxy && !/^\/(t4(?:\?|$)|_live$|live(?:[/?]|$)|api\/|videos\/|stream(?:[./?]|$)|spider\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/stream(?:[./?]|$))/.test(resource)) {
         return respond(res, 403, { error: 'route_not_exposed' });
       }
       let instance;

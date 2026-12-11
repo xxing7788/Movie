@@ -27,6 +27,12 @@ final class UpdatePolicy {
         throw new IllegalArgumentException("Unknown application edition");
     }
 
+    // The public app has no preview opt-in in its UI. Only an explicit saved choice
+    // may opt into the preview feed; an absent/old preference must see stable builds.
+    static String configuredChannel(Object stored) {
+        return "preview".equals(stored) ? "preview" : "stable";
+    }
+
     static String[] feeds(String channel, boolean mobile) {
         if (!"stable".equals(channel) && !"preview".equals(channel))
             throw new IllegalArgumentException("channel");

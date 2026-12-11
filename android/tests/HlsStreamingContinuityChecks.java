@@ -58,6 +58,10 @@ public final class HlsStreamingContinuityChecks {
         InputStream zeroOnce=new FilterInputStream(new ByteArrayInputStream(ts(4))){boolean once;public int read(byte[] b,int o,int l)throws IOException{if(!once){once=true;return 0;}return super.read(b,o,l);}};
         check(HlsStreamProxy.readProbePrefix(zeroOnce,buffer)==188*4,"zero-length read makes progress without spinning");
         check(HlsStreamProxy.readProbePrefix(new ByteArrayInputStream(new byte[0]),buffer)==0,"empty body remains empty");
+        List<Boolean> raw=new ArrayList<>();
+        HlsStreamProxy.rewritePlaylist("#EXTM3U\n#EXTINF:4,\nclip.png\n#EXTINF:4,\n#EXT-X-BYTERANGE:200@20\nclip.png\n#EXTINF:4,\nclip.png\n",
+                "https://fixture.invalid/movie.m3u8",false,(url,playlist,opaque)->{raw.add(opaque);return url;});
+        check(raw.equals(Arrays.asList(false,true,false)),"only the explicit byte-range entry is opaque even when the playlist reuses its URL");
     }
     static byte[] all(InputStream input)throws IOException {ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] b=new byte[8192];int n;while((n=input.read(b))!=-1)out.write(b,0,n);return out.toByteArray();}
     static void slowSegment(boolean throughPlayerAdapter,boolean knownLength,boolean rawMode)throws Exception {

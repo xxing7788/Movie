@@ -151,7 +151,7 @@ final class UpdateScreen {
         titleCol.addView(heroVersionTitle);
 
         heroMetaSubtitle =
-                a.text((tv ? "Android TV 端" : "Android 手机端") + " · 正式版渠道", 12.5f, 0xff9ca3af);
+                a.text((tv ? "Android TV 端" : "Android 手机端") + " · " + channelName(updates.channel()), 12.5f, 0xff9ca3af);
         heroMetaSubtitle.setPadding(0, a.dp(3), 0, 0);
         titleCol.addView(heroMetaSubtitle);
 
@@ -432,13 +432,16 @@ final class UpdateScreen {
         String installedVer = UpdateManager.installedVersion(a);
         boolean tv = a.isTvDevice();
         String platformLabel = tv ? "Android TV 端" : "Android 手机端";
+        String updateChannel = channelName(updates.channel());
         UpdateManager.Release rel = updates.available;
 
         if (status != null) {
             status.setText(
                     "当前版本 "
                             + installedVer
-                            + " · 正式版\n"
+                            + " · "
+                            + updateChannel
+                            + "\n"
                             + updates.message
                             + (updates.percent >= 0 ? " · " + updates.percent + "%" : "")
                             + "\n"
@@ -463,9 +466,9 @@ final class UpdateScreen {
         if (heroMetaSubtitle != null) {
             if (rel != null && rel.size > 0) {
                 String sizeMb = String.format(Locale.US, "%.1f MB", rel.size / (1024f * 1024f));
-                heroMetaSubtitle.setText(platformLabel + " · 新版本可用 · " + sizeMb);
+                heroMetaSubtitle.setText(platformLabel + " · " + updateChannel + " · " + sizeMb);
             } else {
-                heroMetaSubtitle.setText(platformLabel + " · 已安装当前版本 " + installedVer);
+                heroMetaSubtitle.setText(platformLabel + " · " + updateChannel);
             }
         }
 
@@ -597,6 +600,10 @@ final class UpdateScreen {
             sb.delete(sb.length() - 1, sb.length());
         }
         return sb;
+    }
+
+    static String channelName(String channel) {
+        return "preview".equals(channel) ? "测试版渠道" : "正式版渠道";
     }
 
     static String modeName(String mode) {

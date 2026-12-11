@@ -72,7 +72,8 @@ public final class HlsVodPrefetchChecks {
             String rewritten=new String(get(local),"UTF-8");List<String> segments=new ArrayList<>();for(String line:rewritten.split("\n"))if(line.startsWith("http:"))segments.add(line.trim());
             check(segments.size()==3,"actual rewritten playlist has three ordered segments");
             long start=System.nanoTime();
-            check(Arrays.equals(get(segments.get(0)),tags.contains("#EXT-X-KEY")?disguise:media),"foreground preserves encrypted bytes or cleans clear TS as appropriate");
+            boolean opaque = tags.contains("#EXT-X-KEY") || tags.contains("#EXT-X-BYTERANGE");
+            check(Arrays.equals(get(segments.get(0)),opaque?disguise:media),"foreground retains byte-range/encrypted bytes and cleans only ordinary clear segments");
             if(benchmark){if(speculative)check(overlap.get(),"actual proxy prefetch overlaps first segment, not sequential playback only");
                 for(int i=1;i<3;i++)check(Arrays.equals(get(segments.get(i)),media),"prefetched raw bytes use same TS cleaning as foreground");
                 check(Arrays.equals(hits,new int[]{1,1,1}),"actual proxy never refetches cached segments");

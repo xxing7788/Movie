@@ -167,8 +167,6 @@ public class MoviePlayer {
     private volatile boolean readySent;
     private boolean unsupportedVideo, hdrVideo, unsupportedDvProfile5;
     private volatile boolean released;
-    /** 磁力片源等太久时的提示回调；同一时刻只有一个播放实例，播放结束由外部清空。 */
-    static volatile Runnable torrentWaitSlowHint;
     private int preparation;
     private volatile RequestScope probeScope;
     private long prepareStarted, firstFrameMs = -1;
@@ -179,7 +177,7 @@ public class MoviePlayer {
     private DefaultMediaSourceFactory mediaSourceFactory;
     private androidx.media3.datasource.DataSource.Factory subtitleDataSourceFactory;
     private final boolean televisionSubtitles;
-    private String mediaMime;
+    private volatile String mediaMime;
     private boolean hlsFallbackAttempted;
     private final boolean ijkMode;
 
@@ -957,7 +955,8 @@ public class MoviePlayer {
             StartupState startupState = () -> readySent;
             DefaultDataSource.Factory data =
                     new DefaultDataSource.Factory(
-                            context, new ChunkedProxyDataSource.Factory(http, startupState));
+                            context, new ChunkedProxyDataSource.Factory(http, startupState,
+                                    () -> ChunkedProxyDataSource.adaptiveMedia(address, mediaMime)));
             mediaMime = resolvedMime;
             androidx.media3.extractor.DefaultExtractorsFactory extractors =
                     new androidx.media3.extractor.DefaultExtractorsFactory()
@@ -2014,34 +2013,35 @@ public class MoviePlayer {
         // 所以这条单独给一份长等待预算：2.5s × 24 ≈ 60s。
         static final int MAGNET_NOT_READY_RETRIES = 24;
         private static final long MAGNET_NOT_READY_BACKOFF_MS = 2500L;
-        // 等满 20 秒还没数据，就提示一次「可换线路」，别让用户对着转圈干等。
-        static final long SLOW_TORRENT_HINT_MS = 20000L;
-        private long torrentWaitStarted;
-        private boolean torrentWaitHintFired;
+
 
         static final class Factory implements androidx.media3.datasource.DataSource.Factory {
             private final androidx.media3.datasource.DataSource.Factory innerFactory;
             private final StartupState startupState;
+            private final AdaptiveState adaptiveState;
 
             Factory(androidx.media3.datasource.DataSource.Factory innerFactory) {
-                this(innerFactory, null);
+                this(innerFactory, null, null);
             }
 
-            Factory(
-                    androidx.media3.datasource.DataSource.Factory innerFactory,
-                    StartupState startupState) {
+            Factory(androidx.media3.datasource.DataSource.Factory innerFactory,
+                    StartupState startupState, AdaptiveState adaptiveState) {
                 this.innerFactory = innerFactory;
                 this.startupState = startupState;
+                this.adaptiveState = adaptiveState;
             }
 
             @Override
             public androidx.media3.datasource.DataSource createDataSource() {
-                return new ChunkedProxyDataSource(innerFactory.createDataSource(), startupState);
+                return new ChunkedProxyDataSource(innerFactory.createDataSource(), startupState, adaptiveState);
             }
         }
 
+        interface AdaptiveState { boolean adaptive(); }
         private final androidx.media3.datasource.DataSource inner;
         private final StartupState startupState;
+        private final AdaptiveState adaptiveState;
+        private boolean torrentRoute;
         private androidx.media3.datasource.DataSpec baseSpec;
         private Uri lastUri;
         private Map<String, java.util.List<String>> lastHeaders = Collections.emptyMap();
@@ -2058,8 +2058,25 @@ public class MoviePlayer {
 
         ChunkedProxyDataSource(
                 androidx.media3.datasource.DataSource inner, StartupState startupState) {
+            this(inner, startupState, null);
+        }
+
+        ChunkedProxyDataSource(androidx.media3.datasource.DataSource inner,
+                StartupState startupState, AdaptiveState adaptiveState) {
             this.inner = inner;
             this.startupState = startupState;
+            this.adaptiveState = adaptiveState;
+        }
+
+        static boolean adaptiveMedia(Uri uri, String mime) {
+            if (MimeTypes.APPLICATION_M3U8.equalsIgnoreCase(mime)
+                    || MimeTypes.APPLICATION_MPD.equalsIgnoreCase(mime)
+                    || MimeTypes.APPLICATION_SS.equalsIgnoreCase(mime)) return true;
+            String path = uri == null ? null : uri.getPath();
+            if (path == null) return false;
+            path = path.toLowerCase(Locale.ROOT);
+            return path.endsWith(".m3u8") || path.endsWith(".m3u") || path.endsWith(".mpd")
+                    || path.endsWith(".ism/manifest") || path.endsWith(".isml/manifest");
         }
 
         static int resolveOpenMaxRetries(long position, boolean playbackStarted, Throwable error) {
@@ -2109,23 +2126,6 @@ public class MoviePlayer {
             }
         }
 
-        /** 磁力片源连续等不到数据时，超过 20 秒提示一次；本次播放只提示一次。 */
-        private void maybeHintSlowTorrent() {
-            if (torrentWaitHintFired) return;
-            long now = android.os.SystemClock.elapsedRealtime();
-            if (torrentWaitStarted == 0) torrentWaitStarted = now;
-            if (now - torrentWaitStarted < SLOW_TORRENT_HINT_MS) return;
-            torrentWaitHintFired = true;
-            Runnable hint = torrentWaitSlowHint;
-            if (hint != null) {
-                try {
-                    hint.run();
-                } catch (RuntimeException ignored) {
-                    // 提示失败不影响播放重试。
-                }
-            }
-        }
-
         private static void sleepMagnetBackoff() throws java.io.IOException {
             try {
                 Thread.sleep(MAGNET_NOT_READY_BACKOFF_MS);
@@ -2163,16 +2163,18 @@ public class MoviePlayer {
             lastUri = spec.uri;
             lastHeaders = Collections.emptyMap();
 
+            torrentRoute = spec.uri != null && PlaybackHealth.isTorrentStartup(spec.uri.toString());
             boolean eligible =
-                    spec.uri != null
+                    (adaptiveState == null || !adaptiveState.adaptive())
+                            && !adaptiveMedia(spec.uri, null)
+                            && spec.uri != null
                             && ProxyAddress.isLoopbackHost(spec.uri.getHost())
                             // HLS owns segment/byterange boundaries. A synthetic bytes=0-
                             // disables /seg's prefix cleaning and may change encrypted/key reads.
                             && !HlsStreamProxy.isListenerHlsRoute(spec.uri.toString())
                             && spec.length == C.LENGTH_UNSET;
             if (!eligible) {
-                long len = inner.open(spec);
-                innerOpen = true;
+                long len = openInner(spec);
                 if (inner.getUri() != null) lastUri = inner.getUri();
                 lastHeaders = inner.getResponseHeaders();
                 return len;
@@ -2182,21 +2184,12 @@ public class MoviePlayer {
             java.io.IOException lastError = null;
             for (int attempt = 0; attempt <= MAGNET_NOT_READY_RETRIES; attempt++) {
                 try {
-                    long innerLen = inner.open(buildChunkSpec(spec, currentPos));
-                    innerOpen = true;
+                    long innerLen = openInner(buildChunkSpec(spec, currentPos));
                     if (inner.getUri() != null) lastUri = inner.getUri();
                     lastHeaders = inner.getResponseHeaders();
                     long[] cr = parseResponseContentRange(lastHeaders);
-                    if (cr != null && (cr[2] == C.LENGTH_UNSET || cr[2] > currentPos)) {
-                        if (cr[0] > currentPos || cr[1] < currentPos) {
-                            throw new java.io.IOException(
-                                    "Unexpected Content-Range "
-                                            + cr[0]
-                                            + "-"
-                                            + cr[1]
-                                            + " at offset "
-                                            + currentPos);
-                        }
+                    if (cr != null) {
+                        validateReceivedChunk(cr, innerLen);
                         if (cr[0] < currentPos) {
                             skipInnerFully(currentPos - cr[0]);
                         }
@@ -2212,7 +2205,7 @@ public class MoviePlayer {
                     closeInnerQuietly();
                     lastError = e;
                     // 磁力还在缓冲时给足等待，别让一次 "file not ready" 直接判死。
-                    boolean notReady = isFileNotReady(e);
+                    boolean notReady = torrentRoute && isFileNotReady(e);
                     int maxRetries =
                             notReady
                                     ? MAGNET_NOT_READY_RETRIES
@@ -2220,10 +2213,8 @@ public class MoviePlayer {
                     if (attempt >= maxRetries || !isRetryableChunkError(e)) {
                         throw e;
                     }
-                    if (notReady) {
-                        maybeHintSlowTorrent();
-                        sleepMagnetBackoff();
-                    } else sleepRetryBackoff(attempt);
+                    if (notReady) sleepMagnetBackoff();
+                    else sleepRetryBackoff(attempt);
                 } catch (RuntimeException e) {
                     closeInnerQuietly();
                     throw e;
@@ -2312,83 +2303,84 @@ public class MoviePlayer {
 
         private boolean openNextChunk() throws java.io.IOException {
             java.io.IOException lastError = null;
-            int limit = MAX_CHUNK_RETRIES;
             for (int attempt = 0; attempt <= MAGNET_NOT_READY_RETRIES; attempt++) {
                 closeInnerQuietly();
-                long innerLen;
                 try {
-                    innerLen = inner.open(buildChunkSpec(baseSpec, currentPos));
-                    innerOpen = true;
-                } catch (androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException e) {
-                    closeInnerQuietly();
-                    if (e.responseCode == 416
-                            && (totalLength == C.LENGTH_UNSET || currentPos >= totalLength)) {
-                        return false;
-                    }
-                    lastError = e;
-                    if (isFileNotReady(e)) limit = MAGNET_NOT_READY_RETRIES;
-                    if (attempt >= limit || !isRetryableChunkError(e)) {
-                        throw e;
-                    }
-                    if (isFileNotReady(e)) {
-                        maybeHintSlowTorrent();
-                        sleepMagnetBackoff();
-                    } else sleepRetryBackoff(attempt);
-                    continue;
-                } catch (java.io.IOException e) {
-                    closeInnerQuietly();
-                    lastError = e;
-                    if (isFileNotReady(e)) limit = MAGNET_NOT_READY_RETRIES;
-                    if (attempt >= limit || !isRetryableChunkError(e)) {
-                        throw e;
-                    }
-                    if (isFileNotReady(e)) {
-                        maybeHintSlowTorrent();
-                        sleepMagnetBackoff();
-                    } else sleepRetryBackoff(attempt);
-                    continue;
-                }
-                try {
+                    long innerLen = openInner(buildChunkSpec(baseSpec, currentPos));
                     if (inner.getUri() != null) lastUri = inner.getUri();
                     lastHeaders = inner.getResponseHeaders();
                     long[] cr = parseResponseContentRange(lastHeaders);
                     if (cr != null) {
-                        if (cr[2] > 0) {
-                            totalLength = cr[2];
-                        }
-                        if (cr[0] > currentPos || cr[1] < currentPos) {
-                            throw new java.io.IOException(
-                                    "Unexpected Content-Range "
-                                            + cr[0]
-                                            + "-"
-                                            + cr[1]
-                                            + " at offset "
-                                            + currentPos);
-                        }
-                        if (cr[0] < currentPos) {
-                            skipInnerFully(currentPos - cr[0]);
-                        }
-                        chunkRemaining = (cr[1] - currentPos) + 1L;
-                        return chunkRemaining > 0L;
+                        validateReceivedChunk(cr, innerLen);
+                        if (cr[0] < currentPos) skipInnerFully(currentPos - cr[0]);
+                        if (cr[2] != C.LENGTH_UNSET) totalLength = cr[2];
+                        chunkRemaining = cr[1] - currentPos + 1L;
+                        return true;
                     }
                     if (innerLen == 0L) {
-                        return false;
+                        if (isConfirmedEof(lastHeaders)) return false;
+                        if (totalLength == C.LENGTH_UNSET)
+                            throw new java.io.EOFException("Range returned an empty response without a confirmed EOF");
+                        if (currentPos >= totalLength) return false;
+                        throw new java.io.EOFException("Empty chunk before the advertised end of media");
                     }
                     chunkRemaining = innerLen != C.LENGTH_UNSET ? innerLen : Long.MAX_VALUE;
                     return true;
-                } catch (java.io.IOException e) {
+                } catch (java.io.IOException failure) {
                     closeInnerQuietly();
-                    lastError = e;
-                    if (attempt >= MAX_CHUNK_RETRIES || !isRetryableChunkError(e)) {
-                        throw e;
+                    if (failure instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
+                        androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException http =
+                                (androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) failure;
+                        if (http.responseCode == 416 && isConfirmedEof(http.headerFields)) return false;
                     }
-                    sleepRetryBackoff(attempt);
-                } catch (RuntimeException e) {
+                    lastError = failure;
+                    boolean notReady = torrentRoute && isFileNotReady(failure);
+                    int limit = notReady ? MAGNET_NOT_READY_RETRIES : MAX_CHUNK_RETRIES;
+                    if (attempt >= limit || !isRetryableChunkError(failure)) throw failure;
+                    if (notReady) sleepMagnetBackoff();
+                    else sleepRetryBackoff(attempt);
+                } catch (RuntimeException failure) {
                     closeInnerQuietly();
-                    throw e;
+                    throw failure;
                 }
             }
             throw lastError != null ? lastError : new java.io.IOException("Next chunk open failed");
+        }
+
+        private long openInner(androidx.media3.datasource.DataSpec spec) throws java.io.IOException {
+            // A data source may allocate a socket/body and then throw during open().
+            innerOpen = true;
+            try { return inner.open(spec); }
+            catch (java.io.IOException | RuntimeException failure) {
+                closeInnerQuietly();
+                throw failure;
+            }
+        }
+
+        private void validateReceivedChunk(long[] range, long bodyLength) throws java.io.IOException {
+            long start = range[0], end = range[1], total = range[2];
+            if (start > currentPos || end < currentPos || end == Long.MAX_VALUE
+                    || (total != C.LENGTH_UNSET && (total <= end
+                            || (totalLength != C.LENGTH_UNSET && total != totalLength)))
+                    || (totalLength != C.LENGTH_UNSET && end >= totalLength)
+                    || (bodyLength >= 0 && bodyLength != end - start + 1L)) {
+                throw new java.io.IOException("Inconsistent media Content-Range at offset " + currentPos);
+            }
+        }
+
+        private boolean isConfirmedEof(Map<String, java.util.List<String>> headers) {
+            if (headers == null) return false;
+            for (Map.Entry<String, java.util.List<String>> entry : headers.entrySet()) {
+                if (!"Content-Range".equalsIgnoreCase(entry.getKey()) || entry.getValue() == null
+                        || entry.getValue().isEmpty() || entry.getValue().get(0) == null) continue;
+                String value = entry.getValue().get(0).trim();
+                if (!value.regionMatches(true, 0, "bytes */", 0, 8)) return false;
+                try {
+                    long total = Long.parseLong(value.substring(8));
+                    return total == currentPos && (totalLength == C.LENGTH_UNSET || total == totalLength);
+                } catch (NumberFormatException invalid) { return false; }
+            }
+            return false;
         }
 
         private void skipInnerFully(long bytesToSkip) throws java.io.IOException {

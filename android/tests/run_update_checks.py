@@ -31,6 +31,11 @@ subprocess.run([str(jdk/('bin/java'+suffix)), '-cp', str(out), 'com.pilipala.mar
 if not args.baseline_policy:
     subprocess.run([str(jdk/('bin/javac'+suffix)), '-encoding', 'UTF-8', '-source', '8', '-target', '8',
                     '-Xlint:-options', '-cp', str(out), '-d', str(out),
+                    str(root/'android/tests/UpdateChannelChecks.java')], check=True)
+    subprocess.run([str(jdk/('bin/java'+suffix)), '-cp', str(out),
+                    'com.pilipala.marcomovie.UpdateChannelChecks'], check=True)
+    subprocess.run([str(jdk/('bin/javac'+suffix)), '-encoding', 'UTF-8', '-source', '8', '-target', '8',
+                    '-Xlint:-options', '-cp', str(out), '-d', str(out),
                     str(root/'android/src/main/java/com/pilipala/marcomovie/GithubUpdateTransport.java'),
                     str(root/'android/tests/GithubUpdateTransportChecks.java')], check=True)
     subprocess.run([str(jdk/('bin/java'+suffix)), '-cp', str(out),

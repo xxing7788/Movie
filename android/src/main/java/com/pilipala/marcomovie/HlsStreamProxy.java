@@ -31,6 +31,7 @@ public final class HlsStreamProxy {
     static final int PROBE_LIMIT = 64 * 1024;
     static final int TS_PACKET_SIZE = 188;
     private static final int MAX_SESSIONS = 64;
+    private static final int MAX_RECENT_SEGMENT_PREFIXES = 256;
     private static final Pattern URI_ATTR = Pattern.compile("URI=\"([^\"]+)\"");
     private static final Pattern EXTINF_DURATION =
             Pattern.compile("^#EXTINF:([0-9]+(?:\\.[0-9]+)?)");
@@ -42,6 +43,8 @@ public final class HlsStreamProxy {
         final ConcurrentHashMap<Integer, String> idToUrl = new ConcurrentHashMap<>();
         final ConcurrentHashMap<String, Integer> urlToId = new ConcurrentHashMap<>();
         final AtomicInteger nextId = new AtomicInteger(0);
+        // Only transformed segments need a mapping; Media3 retries the most recent ones.
+        private final Map<Integer, Integer> segmentPrefixes = new LinkedHashMap<>(32, 0.75f, true);
         HlsVodPrefetch prefetch;
         boolean prefetchRemoteOnly;
         Runnable accountCleanup;
@@ -73,6 +76,18 @@ public final class HlsStreamProxy {
 
         String resolveId(int index) {
             return idToUrl.get(index);
+        }
+
+        synchronized void rememberPrefix(int index, int offset) {
+            if (offset == 0) segmentPrefixes.remove(index);
+            else segmentPrefixes.put(index, offset);
+            if (segmentPrefixes.size() > MAX_RECENT_SEGMENT_PREFIXES)
+                segmentPrefixes.remove(segmentPrefixes.keySet().iterator().next());
+        }
+
+        synchronized int prefixFor(int index) {
+            Integer prefix = segmentPrefixes.get(index);
+            return prefix == null ? 0 : prefix;
         }
     }
 
@@ -322,6 +337,7 @@ public final class HlsStreamProxy {
         }
         StringBuilder out = new StringBuilder(content.length() + 512);
         boolean nextIsVariantPlaylist = false;
+        boolean nextIsByteRange = false;
         boolean encryptedSegments = false;
         for (int i = 0; i < lines.size(); i++) {
             String line = lines.get(i);
@@ -338,6 +354,7 @@ public final class HlsStreamProxy {
                 if (trimmed.startsWith("#EXT-X-STREAM-INF")) {
                     nextIsVariantPlaylist = true;
                 }
+                if (trimmed.startsWith("#EXT-X-BYTERANGE:")) nextIsByteRange = true;
                 if (trimmed.contains("URI=\"")) {
                     boolean isMediaPlaylistTag =
                             trimmed.startsWith("#EXT-X-MEDIA")
@@ -368,13 +385,15 @@ public final class HlsStreamProxy {
                                     || resolved.split("[?#]", 2)[0]
                                             .toLowerCase(Locale.ROOT)
                                             .endsWith(".m3u8");
-                    // Ciphertext is not a disguised TS header. Never strip bytes from it.
+                    // Byte-range coordinates are declared upstream; don't confuse them with
+                    // a player's retry into a transformed segment (even if the URL is reused).
                     out.append(rewriter.rewrite(resolved, isPlaylist,
-                            encryptedSegments && !isPlaylist));
+                            (encryptedSegments || nextIsByteRange) && !isPlaylist));
                 } else {
                     out.append(line);
                 }
                 nextIsVariantPlaylist = false;
+                nextIsByteRange = false;
             }
         }
         return out.toString();
@@ -573,7 +592,7 @@ public final class HlsStreamProxy {
             return servePlaylist(session, targetUrl, method, out);
         }
         boolean raw = "1".equals(queryParams.get("raw"));
-        return serveSegment(session, targetUrl, method, raw, requestHeaders, out);
+        return serveSegment(session, targetId, targetUrl, method, raw, requestHeaders, out);
     }
 
     private static boolean servePlaylist(
@@ -623,6 +642,7 @@ public final class HlsStreamProxy {
 
     private static boolean serveSegment(
             Session session,
+            int targetId,
             String targetUrl,
             String method,
             boolean raw,
@@ -630,13 +650,29 @@ public final class HlsStreamProxy {
             OutputStream out)
             throws IOException {
         String range = requestHeaders != null ? requestHeaders.get("range") : null;
+        int previousPrefix = raw || range == null ? 0 : session.prefixFor(targetId);
+        SegmentResume resume = previousPrefix == 0 ? null : SegmentResume.parse(range, previousPrefix);
+        if (previousPrefix > 0 && resume == null) {
+            LocalProxy.simple(out, 400, "Invalid HLS resume range");
+            return false;
+        }
         HlsVodPrefetch.Response cached = session.prefetch != null && "GET".equals(method) && range == null && !raw
                 ? session.prefetch.take(targetUrl) : null;
-        HttpURLConnection connection = cached == null ? openUpstream(targetUrl, session.headers, range) : null;
+        HttpURLConnection connection = cached == null ? openUpstream(targetUrl, session.headers,
+                resume == null ? range : resume.upstreamRange()) : null;
         // Also disconnect if response-header acquisition itself fails.
         try {
             SegmentBody body = new SegmentBody(connection, cached);
             int code = body.code;
+            if (resume != null && code == 416) {
+                String total = resume.unsatisfied(body.contentRange);
+                String response = "HTTP/1.1 416 Range Not Satisfiable\r\nConnection: close\r\n"
+                        + (total == null ? "" : "Content-Range: " + total + "\r\n")
+                        + "Content-Length: 0\r\n\r\n";
+                out.write(response.getBytes(StandardCharsets.US_ASCII));
+                out.flush();
+                return false;
+            }
             if (code >= 400) {
                 LocalProxy.simple(out, code, "Upstream segment HTTP " + code);
                 return false;
@@ -644,6 +680,25 @@ public final class HlsStreamProxy {
             String contentType = body.mime;
             long upstreamLength = body.length;
             String contentRange = body.contentRange;
+            int discard = 0;
+            if (resume != null) {
+                contentType = "video/mp2t";
+                if (code == 206) {
+                    contentRange = resume.toPlayerRange(contentRange, upstreamLength);
+                    if (contentRange == null) {
+                        LocalProxy.simple(out, 502, "Invalid upstream HLS resume range");
+                        return false;
+                    }
+                } else if (code == 200 && contentRange == null
+                        && (upstreamLength < 0 || upstreamLength > previousPrefix)) {
+                    // Servers may ignore Range: send the same complete *virtual* segment so
+                    // Media3 can discard its already-read bytes locally, as for any HTTP 200.
+                    discard = previousPrefix;
+                } else {
+                    LocalProxy.simple(out, 502, "Invalid upstream HLS resume response");
+                    return false;
+                }
+            }
             if ("HEAD".equals(method)) {
                 StringBuilder head =
                         new StringBuilder("HTTP/1.1 ")
@@ -659,7 +714,7 @@ public final class HlsStreamProxy {
                     head.append("Content-Range: ").append(contentRange).append("\r\n");
                 }
                 if (upstreamLength >= 0) {
-                    head.append("Content-Length: ").append(upstreamLength).append("\r\n");
+                    head.append("Content-Length: ").append(upstreamLength - discard).append("\r\n");
                 }
                 head.append("\r\n");
                 out.write(head.toString().getBytes(StandardCharsets.ISO_8859_1));
@@ -671,6 +726,7 @@ public final class HlsStreamProxy {
             boolean skipProbe =
                     raw
                             || range != null
+                            || code != 200
                             || lowerPath.endsWith(".m4s")
                             || lowerPath.endsWith(".mp4")
                             || lowerPath.endsWith(".key")
@@ -678,7 +734,7 @@ public final class HlsStreamProxy {
 
             try (InputStream upstream = body.open()) {
                 InputStream bodyStream = upstream;
-                int strippedOffset = 0;
+                int strippedOffset = discard;
                 if (!skipProbe) {
                     byte[] probe = new byte[PROBE_LIMIT];
                     int filled = readProbePrefix(upstream, probe);
@@ -687,6 +743,9 @@ public final class HlsStreamProxy {
                             new ByteArrayInputStream(
                                     probe, strippedOffset, Math.max(0, filled - strippedOffset));
                     bodyStream = new SequenceInputStream(prefixStream, upstream);
+                    session.rememberPrefix(targetId, strippedOffset);
+                } else if (discard > 0) {
+                    discardPrefix(upstream, discard);
                 }
 
                 String responseMime =
@@ -747,6 +806,68 @@ public final class HlsStreamProxy {
         } finally {
             if (cached != null) cached.close();
             if (connection != null) { RequestScope.detach(connection); connection.disconnect(); }
+        }
+    }
+
+    private static final class SegmentResume {
+        private static final Pattern REQUEST = Pattern.compile("bytes=([0-9]+)-([0-9]*)", Pattern.CASE_INSENSITIVE);
+        private static final Pattern PARTIAL = Pattern.compile("bytes ([0-9]+)-([0-9]+)/(\\*|[0-9]+)", Pattern.CASE_INSENSITIVE);
+        private static final Pattern UNSATISFIED = Pattern.compile("bytes \\*/([0-9]+)", Pattern.CASE_INSENSITIVE);
+        final long start, end;
+        final int prefix;
+
+        SegmentResume(long start, long end, int prefix) { this.start = start; this.end = end; this.prefix = prefix; }
+
+        static SegmentResume parse(String value, int prefix) {
+            Matcher m = REQUEST.matcher(value.trim());
+            if (!m.matches()) return null;
+            try {
+                long start = Long.parseLong(m.group(1));
+                long end = m.group(2).isEmpty() ? -1 : Long.parseLong(m.group(2));
+                if (start > Long.MAX_VALUE - prefix || end > Long.MAX_VALUE - prefix || (end >= 0 && end < start))
+                    return null;
+                return new SegmentResume(start + prefix, end < 0 ? -1 : end + prefix, prefix);
+            } catch (NumberFormatException invalid) { return null; }
+        }
+
+        String upstreamRange() { return "bytes=" + start + "-" + (end < 0 ? "" : Long.toString(end)); }
+
+        String toPlayerRange(String value, long length) {
+            if (value == null) return null;
+            Matcher m = PARTIAL.matcher(value.trim());
+            if (!m.matches()) return null;
+            try {
+                long first = Long.parseLong(m.group(1));
+                long last = Long.parseLong(m.group(2));
+                if (first != start || last < first || (end >= 0 && last > end)
+                        || (length >= 0 && length != last - first + 1)) return null;
+                String playerTotal = m.group(3);
+                if (!"*".equals(playerTotal)) {
+                    long total = Long.parseLong(playerTotal);
+                    if (total <= last) return null;
+                    playerTotal = Long.toString(total - prefix);
+                }
+                return "bytes " + (first - prefix) + "-" + (last - prefix) + "/" + playerTotal;
+            } catch (NumberFormatException invalid) { return null; }
+        }
+
+        String unsatisfied(String value) {
+            if (value == null) return null;
+            Matcher m = UNSATISFIED.matcher(value.trim());
+            if (!m.matches()) return null;
+            try {
+                long total = Long.parseLong(m.group(1));
+                return total >= prefix ? "bytes */" + (total - prefix) : null;
+            } catch (NumberFormatException invalid) { return null; }
+        }
+    }
+
+    private static void discardPrefix(InputStream in, int remaining) throws IOException {
+        byte[] buffer = new byte[Math.min(remaining, 4096)];
+        while (remaining > 0) {
+            int n = in.read(buffer, 0, Math.min(buffer.length, remaining));
+            if (n < 0 || (n == 0 && in.read() < 0)) throw new java.io.EOFException("Short HLS disguise prefix");
+            remaining -= n == 0 ? 1 : n;
         }
     }
 

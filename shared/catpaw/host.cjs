@@ -609,6 +609,14 @@ if (!isMainThread) {
     return apiSpider[3] === undefined || isSafeProxyTail(apiSpider[3]);
   }
 
+  function isTorrentStreamPath(pathname) {
+    // POMO hands back a bare /stream endpoint. Retain the established suffix
+    // and subpath forms for other bundles, under the same read-only path guard.
+    const m = /^\/(?:spider\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/)?stream(?:\.[A-Za-z0-9_-]+)?(?:\/(.*))?$/.exec(pathname);
+    if (!m || m[1] === '.' || m[1] === '..' || m[2] === '.' || m[2] === '..') return false;
+    return m[3] === undefined || isSafeProxyTail(m[3]);
+  }
+
   function canonicalProxyPath(pathname) {
     if (typeof pathname !== 'string' || !pathname.startsWith('/')) return null;
     const out = [];
@@ -745,23 +753,19 @@ if (!isMainThread) {
       catch (_) { return respond(res, 400, { error: 'route' }); }
       const rawPath = resource.split(/[?#]/)[0];
       const rawPathSafe = rawPath.startsWith('/') && isSafeProxyTail(rawPath.slice(1));
+      if (!rawPathSafe || isAdminOrInternalPath(normalizedPath)) {
+        return respond(res, 403, { error: 'route_not_exposed' });
+      }
       const isReadMethod = ['GET', 'HEAD'].includes(req.method);
-      const spiderProxy = isReadMethod && rawPathSafe && isSpiderProxyPath(normalizedPath);
-      const standardProxy = isReadMethod && rawPathSafe && isStandardProxyPath(normalizedPath);
+      const spiderProxy = isReadMethod && isSpiderProxyPath(normalizedPath);
+      const standardProxy = isReadMethod && isStandardProxyPath(normalizedPath);
+      const torrentStream = isReadMethod && isTorrentStreamPath(normalizedPath);
       const canonicalPath = canonicalProxyPath(normalizedPath);
       const grantedPlayback = isReadMethod &&
-        rawPathSafe &&
-        !isAdminOrInternalPath(normalizedPath) &&
         isSafeProxyTail(normalizedPath.slice(1)) &&
         Boolean(canonicalPath && runtimes.get(hash)?.playedPaths?.has(canonicalPath));
-      const mediaProxy = spiderProxy || standardProxy || grantedPlayback;
-      // 磁力/种子片源的播放地址由片源 bundle 自己出流：
-      //   顶层形态  `<hash>/stream?ih=...`
-      //   POMO 等   `<hash>/spider/<site>/<ver>/stream?ih=...`
-      // 旧白名单只放行 `stream.<ext>`（HLS 分段），这两条都会落到下面的 route_not_exposed
-      // 403——播放器拿到的是一条必然 403 的本机地址。只额外放行 stream 这一条子路由，
-      // website/config/admin 仍然拒绝。
-      if (!mediaProxy && !/^\/(t4(?:\?|$)|_live$|live(?:[/?]|$)|api\/|videos\/|stream(?:[./?]|$)|spider\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/stream(?:[./?]|$))/.test(resource)) {
+      const mediaProxy = spiderProxy || standardProxy || torrentStream || grantedPlayback;
+      if (!mediaProxy && !/^\/(t4(?:\?|$)|_live$|live(?:[/?]|$)|api\/|videos\/)/.test(resource)) {
         return respond(res, 403, { error: 'route_not_exposed' });
       }
       let instance;

@@ -25,6 +25,17 @@ exports.start = async () => {
     if (req.url === '/api/bili-stats') {
       res.end(JSON.stringify({calls:biliCalls,aborted:biliAborted}));return;
     }
+    if (/^\/(?:spider\/pomo\/3\/)?stream(?:\.ts)?\?fixture=1$/.test(req.url)) {
+      const bytes = Buffer.from([0x47, 0x00, 0xff, 0x2a]);
+      if (req.method !== 'GET' && req.method !== 'HEAD') {res.end('fixture must not admit writes');return;}
+      const rang = req.headers.range === 'bytes=1-3';
+      res.writeHead(rang ? 206 : 200, {
+        'Content-Type': 'video/mp2t',
+        'Content-Length': rang ? 3 : 4,
+        ...(rang ? {'Content-Range': 'bytes 1-3/4'} : {})
+      });
+      res.end(rang ? bytes.subarray(1) : bytes);return;
+    }
     if (req.url.startsWith('/spider/biliys/3/proxy/mpd/0?')) {
       const play=JSON.parse(new URL(base+req.url).searchParams.get('id')||'{}');
       if(play.cid===100){res.setHeader('content-type','application/dash+xml');res.end('<MPD><Period/></MPD>');return;}
@@ -278,6 +289,27 @@ class HostChecks(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as failure:
             urllib.request.urlopen(urllib.request.Request(play,data=b'',method='POST'),timeout=8)
         self.assertEqual(failure.exception.code,403)
+
+    def test_torrent_stream_keeps_range_head_and_requires_read_only_safe_path(self):
+        scope = '/' + self.hash
+        for stream in ('/stream', '/stream.ts', '/spider/pomo/3/stream'):
+            with self.subTest(stream=stream):
+                suffix = scope + stream + '?fixture=1'
+                with self.get(suffix, Range='bytes=1-3') as response:
+                    self.assertEqual(response.status, 206)
+                    self.assertEqual(response.headers['Content-Range'], 'bytes 1-3/4')
+                    self.assertEqual(response.read(), bytes([0x00, 0xff, 0x2a]))
+                head = urllib.request.Request(self.base + suffix, method='HEAD')
+                with urllib.request.urlopen(head, timeout=8) as response:
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(response.read(), b'')
+                write = urllib.request.Request(self.base + suffix, data=b'', method='POST')
+                with self.assertRaises(urllib.error.HTTPError) as rejected:
+                    urllib.request.urlopen(write, timeout=8)
+                self.assertEqual(rejected.exception.code, 403)
+        with self.assertRaises(urllib.error.HTTPError) as rejected:
+            self.get(scope + '/spider/pomo/3/stream/%2e%2e/admin')
+        self.assertEqual(rejected.exception.code, 403)
 
     def test_09_settings_requires_ticket_and_rejects_foreign_origin(self):
         request=urllib.request.Request(self.base+'/'+self.hash+'/_manage',data=b'',method='POST')

@@ -2308,6 +2308,10 @@ final class PlaybackControls {
                             if (!nextUrl.isEmpty()) {
                                 try {
                                     resolved.media.put("_qualityIdx", qChoice);
+                                    resolved.media.remove("_qualityFallbackTried");
+                                    resolved.media.remove("_qualitySwitchSession");
+                                    resolved.media.remove("_liveStallRetry");
+                                    resolved.media.remove("_liveManifestRetryCount");
                                 } catch (Exception ignored) {
                                 }
                                 PlaybackController.applyCandidateHeaders(site, resolved, qObj);
@@ -2320,8 +2324,11 @@ final class PlaybackControls {
                                     LiveController.playEmbyLiveAsync(
                                             a, site, video, resolved, nextUrl);
                                 } else {
-                                    resolved.url = LocalProxy.rewrite(nextUrl);
-                                    a.playerPage(site, video, resolved);
+                                    resolved.url = MediaOptions.normalizeCandidateUrl(nextUrl);
+                                    if (Cms.magnetFromUrl(resolved.url) != null
+                                            || resolved.url.regionMatches(true, 0, "webview://", 0, 10))
+                                        PlaybackController.openPlayer(a, site, video, resolved);
+                                    else a.playerPage(site, video, resolved);
                                 }
                             }
                         }

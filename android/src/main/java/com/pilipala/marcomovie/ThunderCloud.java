@@ -139,10 +139,12 @@ final class ThunderCloud {
     private static String boundLink;
     private static String boundId;
     private static String boundName;
+    private static String boundOwner;
 
     /** 已经开始播放的条目，退出播放时按它清理。 */
     private static String armedId;
     private static String armedName;
+    private static String armedOwner;
     private static long armedAt;
 
     private static Runnable cleanupTask;
@@ -390,14 +392,15 @@ final class ThunderCloud {
     // ---------------------------------------------------------------- 云解析
 
     /** 磁力 → 迅雷云离线 → 播放直链。阻塞调用，务必在后台线程。 */
-    static void resolve(Context c, String magnet, Progress progress, Callback callback) {
+    static void resolve(Context c, String magnet, ThunderCleanupPolicy.Permission cleanupPermission,
+            Progress progress, Callback callback) {
         if (!BUSY.compareAndSet(false, true)) {
             postError(callback, "已有迅雷云解析任务在进行中");
             return;
         }
         final Context app = c.getApplicationContext();
         // 上次退出播放没删成功的条目，趁这次云解析顺手补删（列表空时是空转）。
-        flushPending(app);
+        flushPending(app, cleanupPermission);
         WORKER.execute(
                 () -> {
                     try {
@@ -426,6 +429,7 @@ final class ThunderCloud {
             postError(callback, "迅雷登录已失效，请重新登录");
             return;
         }
+        final String taskOwner = p.getString("uid", "");
 
         progress(c, progress, "正在提交迅雷云解析…");
         JSONObject add = new JSONObject();
@@ -525,7 +529,7 @@ final class ThunderCloud {
             return;
         }
         // 记下这次云添加的顶层条目：删它等于删掉本次新增的整个项目（原盘是目录）。
-        bindPlayback(link, folderId, name);
+        bindPlayback(link, folderId, name, taskOwner);
         postReady(callback, link, name, mime);
     }
 
@@ -579,14 +583,13 @@ final class ThunderCloud {
      *
      * <p>只登记我们自己在 {@code POST /drive/v1/files} 里新建的 entry，用户自己上传的文件永远不会进这条链路。
      */
-    static void bindPlayback(String link, String entryId, String entryName) {
-        if (TextUtils.isEmpty(entryId)) return;
+    static void bindPlayback(String link, String entryId, String entryName, String owner) {
         synchronized (CLEANUP_LOCK) {
             boundLink = link;
             boundId = entryId;
             boundName = entryName;
+            boundOwner = owner;
         }
-        AppLog.w(TAG, "cleanup bind " + entryName + " (" + entryId + ")");
     }
 
     /** 这条云直链真的要起播了：从「待播」转为「播放中」，退出播放时才触发清理。 */
@@ -596,10 +599,12 @@ final class ThunderCloud {
             if (!TextUtils.isEmpty(link) && !link.equals(boundLink)) return;
             armedId = boundId;
             armedName = boundName;
+            armedOwner = boundOwner;
             armedAt = System.currentTimeMillis();
             boundLink = null;
             boundId = null;
             boundName = null;
+            boundOwner = null;
             // 之前排着的清理如果就是这一条，说明用户又点回来了，撤销。
             if (cleanupTask != null && armedId.equals(cleanupTaskId)) {
                 MAIN.removeCallbacks(cleanupTask);
@@ -613,18 +618,20 @@ final class ThunderCloud {
     /**
      * 播放结束（退出播放、切集、播完都算）：开关打开时延时删除本次云添加的条目。
      *
-     * @param enabled 设置里「播放结束自动清理迅雷云盘」的值；关闭时只清登记，不动云端
+     * @param permission 运行时重新检查清理开关及原设置空间
      */
-    static void releasePlayback(Context c, boolean enabled) {
+    static void releasePlayback(Context c, ThunderCleanupPolicy.Permission permission) {
         final Context app = c.getApplicationContext();
         final String id;
         final String name;
+        final String owner;
         synchronized (CLEANUP_LOCK) {
             if (TextUtils.isEmpty(armedId)) return;
             long age = System.currentTimeMillis() - armedAt;
             if (age > ARMED_TTL_MS) {
                 armedId = null;
                 armedName = null;
+                armedOwner = null;
                 return;
             }
             // 解析页被播放器替换时也会走一次 releasePlayer：那次不是真的退出播放，
@@ -635,14 +642,13 @@ final class ThunderCloud {
             }
             id = armedId;
             name = armedName;
+            owner = armedOwner;
             armedId = null;
             armedName = null;
+            armedOwner = null;
         }
-        if (!enabled) {
-            AppLog.w(TAG, "cleanup skipped (setting off) " + name);
-            return;
-        }
-        final Runnable task = () -> deleteEntry(app, id, name);
+        if (!canClean(app, permission, owner)) return;
+        final Runnable task = () -> deleteEntry(app, id, name, owner, permission);
         synchronized (CLEANUP_LOCK) {
             if (cleanupTask != null) MAIN.removeCallbacks(cleanupTask);
             cleanupTask = task;
@@ -652,20 +658,26 @@ final class ThunderCloud {
         AppLog.w(TAG, "cleanup scheduled in " + (CLEANUP_DELAY_MS / 1000) + "s: " + name);
     }
 
-    private static void deleteEntry(Context c, String id, String name) {
+    private static boolean canClean(Context c, ThunderCleanupPolicy.Permission permission, String owner) {
+        return ThunderCleanupPolicy.allowed(permission, owner, prefs(c).getString("uid", ""));
+    }
+
+    private static void deleteEntry(Context c, String id, String name, String owner,
+            ThunderCleanupPolicy.Permission permission) {
         synchronized (CLEANUP_LOCK) {
             cleanupTask = null;
             cleanupTaskId = null;
         }
         WORKER.execute(
                 () -> {
-                    String error = trash(c, id);
+                    if (!canClean(c, permission, owner)) return;
+                    String error = trash(c, id, () -> canClean(c, permission, owner));
                     if (error == null) {
                         AppLog.w(TAG, "cleanup removed " + name + " (" + id + ")");
-                        dropPending(c, id);
+                        dropPending(c, id, owner);
                     } else {
                         AppLog.w(TAG, "cleanup failed " + name + " (" + id + "): " + error);
-                        addPending(c, id, name);
+                        if (canClean(c, permission, owner)) addPending(c, id, name, owner);
                     }
                 });
     }
@@ -676,8 +688,9 @@ final class ThunderCloud {
      * <p>该接口要求 x-device-id 与 captcha，captcha action 用 {@code DELETE:/drive/v1/files/{id}}； 万一服务端不认这个
      * action，再补一次不带 captcha token 的请求。
      */
-    private static String trash(Context c, String id) {
+    private static String trash(Context c, String id, ThunderCleanupPolicy.Permission permission) {
         SharedPreferences p = prefs(c);
+        if (!permission.allowed()) return "清理已取消";
         if (!isLoggedIn(c)) return "迅雷未登录";
         if (!refresh(p)) return "迅雷登录已失效";
         try {
@@ -688,11 +701,11 @@ final class ThunderCloud {
                             "/drive/v1/files/" + enc(id),
                             null,
                             "DELETE:/drive/v1/files/" + id,
-                            null);
+                            null, permission);
             if (r.status < 300) return null;
             AppLog.w(TAG, "cleanup delete status=" + r.status + " retry without captcha");
             Http again =
-                    api(p, "DELETE", "/drive/v1/files/" + enc(id), null, null, null);
+                    api(p, "DELETE", "/drive/v1/files/" + enc(id), null, null, null, permission);
             if (again.status < 300) return null;
             return apiError(again, "删除云盘文件失败");
         } catch (Exception e) {
@@ -709,16 +722,17 @@ final class ThunderCloud {
         }
     }
 
-    private static void addPending(Context c, String id, String name) {
+    private static void addPending(Context c, String id, String name, String owner) {
         SharedPreferences p = prefs(c);
         JSONArray list = readPending(p);
         for (int i = 0; i < list.length(); i++) {
             JSONObject o = list.optJSONObject(i);
-            if (o != null && id.equals(o.optString("id", ""))) return;
+            if (o != null && id.equals(o.optString("id", "")) && owner.equals(o.optString("owner"))) return;
         }
         try {
             JSONObject o = new JSONObject();
             o.put("id", id);
+            o.put("owner", owner);
             o.put("name", name == null ? "" : name);
             o.put("ts", System.currentTimeMillis());
             list.put(o);
@@ -729,7 +743,7 @@ final class ThunderCloud {
         p.edit().putString(PENDING_KEY, list.toString()).apply();
     }
 
-    private static void dropPending(Context c, String id) {
+    private static void dropPending(Context c, String id, String owner) {
         SharedPreferences p = prefs(c);
         JSONArray list = readPending(p);
         if (list.length() == 0) return;
@@ -737,14 +751,14 @@ final class ThunderCloud {
         for (int i = 0; i < list.length(); i++) {
             JSONObject o = list.optJSONObject(i);
             if (o == null) continue;
-            if (id.equals(o.optString("id", ""))) continue;
+            if (id.equals(o.optString("id", "")) && owner.equals(o.optString("owner"))) continue;
             kept.put(o);
         }
         p.edit().putString(PENDING_KEY, kept.toString()).apply();
     }
 
     /** 上次没删成功的条目，下次云解析时顺手补删。 */
-    static void flushPending(Context c) {
+    static void flushPending(Context c, ThunderCleanupPolicy.Permission permission) {
         final Context app = c.getApplicationContext();
         WORKER.execute(
                 () -> {
@@ -756,15 +770,17 @@ final class ThunderCloud {
                         JSONObject o = list.optJSONObject(i);
                         if (o == null) continue;
                         String id = o.optString("id", "");
-                        if (TextUtils.isEmpty(id)) continue;
+                        String owner = o.optString("owner", "");
+                        // Existing unowned retry records are not safe to use for deletion.
+                        if (TextUtils.isEmpty(id) || !canClean(app, permission, owner)) continue;
                         if (now - o.optLong("ts", 0) > PENDING_TTL_MS) {
-                            dropPending(app, id);
+                            dropPending(app, id, owner);
                             continue;
                         }
-                        String error = trash(app, id);
+                        String error = trash(app, id, () -> canClean(app, permission, owner));
                         if (error == null) {
                             AppLog.w(TAG, "cleanup retry removed " + id);
-                            dropPending(app, id);
+                            dropPending(app, id, owner);
                         } else {
                             AppLog.w(TAG, "cleanup retry failed " + id + ": " + error);
                         }
@@ -924,6 +940,12 @@ final class ThunderCloud {
     private static Http api(
             SharedPreferences p, String method, String path, JSONObject body, String captchaAction, String query)
             throws Exception {
+        return api(p, method, path, body, captchaAction, query, null);
+    }
+
+    private static Http api(SharedPreferences p, String method, String path, JSONObject body,
+            String captchaAction, String query, ThunderCleanupPolicy.Permission permission) throws Exception {
+        if (permission != null && !permission.allowed()) throw new java.io.InterruptedIOException("清理已取消");
         String url = API + path;
         if (!TextUtils.isEmpty(query)) url += "?" + query;
         JSONObject headers = new JSONObject();
@@ -937,6 +959,8 @@ final class ThunderCloud {
             String token = captcha(p, captchaAction);
             if (!TextUtils.isEmpty(token)) headers.put("x-captcha-token", token);
         }
+        // Authentication/captcha lookup can take time; check again before dispatching DELETE.
+        if (permission != null && !permission.allowed()) throw new java.io.InterruptedIOException("清理已取消");
         // DELETE 也要能带空 body 直发，不能被 post() 强制塞成 {}。
         if ("GET".equals(method)) return get(url, headers);
         if ("POST".equals(method)) return post(url, body == null ? new JSONObject() : body, headers);

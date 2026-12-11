@@ -139,9 +139,9 @@ def main():
     tests = build / 'test-classes'
     run('test-ArtworkProducerOwnershipChecks',[sys.executable,ROOT/'scripts/artwork_producer_ownership_checks.py',
         '--javap',args.jdk/'bin'/('javap'+suffix),'--classes',classes])
-    test_names = ['AccountTaskChecks', 'AccountTransportChecks', 'LiveResourceChecks', 'BridgeNetworkChecks', 'ArtworkTasksChecks', 'MetadataOwnershipChecks', 'ScopedCompletionRaceChecks', 'DohBudgetChecks', 'DohScopeChecks', 'RequestCloseSchedulerChecks', 'PlaybackResolveSchedulerChecks', 'CategoryListingCacheChecks', 'HomeRefreshChecks', 'GeneralBugChecks', 'HighQualityUpgradeChecks', 'PlaybackRepairChecks', 'LocalProxyRangeChecks', 'ChunkedRangeHeaderChecks',
+    test_names = ['AccountTaskChecks', 'AccountTransportChecks', 'LiveResourceChecks', 'BridgeNetworkChecks', 'ArtworkTasksChecks', 'MetadataOwnershipChecks', 'ScopedCompletionRaceChecks', 'DohBudgetChecks', 'DohScopeChecks', 'RequestCloseSchedulerChecks', 'PlaybackResolveSchedulerChecks', 'CategoryListingCacheChecks', 'HomeRefreshChecks', 'GeneralBugChecks', 'HighQualityUpgradeChecks', 'PlaybackRepairChecks', 'PlaybackReliabilityChecks', 'LocalProxyRangeChecks', 'ChunkedRangeHeaderChecks',
                   'SeekGestureChecks', 'PlaybackFailureChecks', 'GlobalSearchChecks', 'SearchVariantsChecks',
-                  'ConfigLibraryChecks', 'ReviewFixChecks', 'SchedulingChecks', 'GoldLoginRepairChecks',
+                  'ConfigLibraryChecks', 'ReviewFixChecks', 'ThunderCleanupPolicyChecks', 'SchedulingChecks', 'GoldLoginRepairChecks',
                   'HistoryDynamicSourceChecks', 'GoldReloginChecks', 'GoldAccountRepositoryChecks', 'GoldAccountBoundaryChecks',
                   'GoldTransportChecks', 'GoldLoginConnectionsChecks', 'GoldMediaCookieGateChecks', 'GoldScopedMediaChecks', 'GoldAuthenticatedPrefetchChecks', 'GoldReplyCloseChecks', 'ApplicationHttpCookiesChecks', 'CatPlaybackHeaderChecks',
                   'SimilarRegressionChecks', 'SearchRelevanceChecks', 'TvSearchHostChecks', 'TvFeedbackChecks',
@@ -563,7 +563,8 @@ def main():
             '/* ACTUAL_PUBLICATION */',text[start:end]).replace('/* ACTUAL_RELEASE */',text[release_start:release_end])
             .replace('/* ACTUAL_SWITCH */',text[switch_start:switch_end]),'utf-8')
         compile_java('compile-'+label,[generated,publication_fixture/'PlaybackPublicationChecks.java',
-            ROOT/'android/src/main/java/com/pilipala/marcomovie/PlaybackSession.java'],target/'classes')
+            ROOT/'android/src/main/java/com/pilipala/marcomovie/PlaybackSession.java',
+            ROOT/'android/src/main/java/com/pilipala/marcomovie/ThunderCleanupPolicy.java'],target/'classes')
         return target/'classes'
     published=publication_flow(ROOT/'android/src/main/java/com/pilipala/marcomovie/PlaybackController.java',
                                build/'playback-publication','playback-publication')

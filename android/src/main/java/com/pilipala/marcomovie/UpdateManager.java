@@ -126,7 +126,11 @@ final class UpdateManager {
     }
 
     String channel() {
-        return prefs.getString("channel", "preview");
+        try {
+            return UpdatePolicy.configuredChannel(prefs.getString("channel", null));
+        } catch (ClassCastException staleType) {
+            return UpdatePolicy.configuredChannel(null);
+        }
     }
 
     String mode() {

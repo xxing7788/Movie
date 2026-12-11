@@ -328,7 +328,7 @@ public final class MainActivity extends Activity {
     ScrollView scroll;
     Screen current;
     Cms.Config config;
-    android.content.SharedPreferences prefs;
+    volatile android.content.SharedPreferences prefs;
     boolean privateMode, switchingPrivacy;
 
     @Override

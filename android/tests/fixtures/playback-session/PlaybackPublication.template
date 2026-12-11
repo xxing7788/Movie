@@ -57,12 +57,19 @@ final class Chrome { int switches; void cancelEpisodeHoldSwitch() { } void switc
 final class Controls { boolean closed; void close() { closed = true; } }
 final class Window { boolean cleared; void clearFlags(int flags) { cleared = true; } }
 final class WindowManager { static final class LayoutParams { static final int FLAG_KEEP_SCREEN_ON = 128; } }
-final class Prefs {
+final class Prefs extends android.content.SharedPreferences {
     static final String THUNDER_CLEANUP = "thunder_cleanup_after_play";
-    boolean getBoolean(String key, boolean fallback) { return fallback; }
+}
+final class android {
+    static final class content {
+        static class SharedPreferences {
+            boolean getBoolean(String key, boolean fallback) { return fallback; }
+        }
+    }
 }
 final class ThunderCloud {
     static void releasePlayback(MainActivity a, boolean enabled) { }
+    static void releasePlayback(MainActivity a, ThunderCleanupPolicy.Permission permission) { }
 }
 final class Cms { static final class Line { } static final class Episode { } }
 final class AppLog { static void w(String tag, String message, Throwable error) { } }

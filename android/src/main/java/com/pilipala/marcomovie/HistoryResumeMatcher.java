@@ -95,6 +95,55 @@ final class HistoryResumeMatcher {
         return found;
     }
 
+    /** Conservative identity for automatic line switching, not loose history search. */
+    private static int explicitEpisodeNumber(String name) {
+        if (name.matches("[0-9]{1,4}")) return parsePositiveInt(name);
+        Matcher m = SEASON_EP_PATTERN.matcher(name);
+        if (m.find()) return parsePositiveInt(m.group(2));
+        m = EXPLICIT_EP_PATTERN.matcher(name);
+        if (m.find()) return parsePositiveInt(m.group(1) == null ? m.group(2) : m.group(1));
+        m = CN_EP_PATTERN.matcher(name);
+        return m.find() ? parseChineseNumeral(m.group(1)) : -1;
+    }
+
+    static Cms.Episode sameEpisodeOnLine(Cms.Line target, Cms.Line current, Cms.Episode episode) {
+        if (target == null || target.episodes.isEmpty() || episode == null) return null;
+        String name = episode.name == null ? "" : episode.name.trim();
+        Cms.Episode exact = null;
+        for (Cms.Episode candidate : target.episodes) {
+            if (candidate == null || candidate.url == null || candidate.url.trim().isEmpty()) continue;
+            if (!name.isEmpty() && name.equalsIgnoreCase(candidate.name == null ? "" : candidate.name.trim())) {
+                if (exact != null) return null;
+                exact = candidate;
+            }
+        }
+        if (exact != null) return exact;
+        int number = explicitEpisodeNumber(name);
+        int season = extractSeasonNumber(name);
+        if (number > 0) {
+            Cms.Episode match = null;
+            int best = 0;
+            boolean ambiguous = false;
+            for (Cms.Episode candidate : target.episodes) {
+                if (candidate == null || candidate.name == null || candidate.url == null
+                        || candidate.url.trim().isEmpty() || explicitEpisodeNumber(candidate.name.trim()) != number) continue;
+                int otherSeason = extractSeasonNumber(candidate.name);
+                if (season > 0 && otherSeason > 0 && season != otherSeason) continue;
+                int priority = season > 0 && otherSeason == season ? 2 : 1;
+                if (priority > best) { best = priority; match = candidate; ambiguous = false; }
+                else if (priority == best) ambiguous = true;
+            }
+            return ambiguous ? null : match;
+        }
+        if (current != null && current.episodes.size() == 1 && target.episodes.size() == 1
+                && !name.isEmpty() && looksLikeMovieEpisode(name)) {
+            Cms.Episode only = target.episodes.get(0);
+            if (only != null && only.name != null && !only.name.trim().isEmpty()
+                    && only.url != null && !only.url.trim().isEmpty() && looksLikeMovieEpisode(only.name)) return only;
+        }
+        return null;
+    }
+
     static boolean looksLikeMovieEpisode(String name) {
         if (name == null) return true;
         String lower = name.trim().toLowerCase(Locale.ROOT);

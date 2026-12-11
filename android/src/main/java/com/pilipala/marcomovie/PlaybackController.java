@@ -322,23 +322,6 @@ final class PlaybackController {
                 || combined.contains("baidu");
     }
 
-    private static Cms.Episode findMatchingEpisode(
-            Cms.Line targetLine, Cms.Line fromLine, Cms.Episode ep) {
-        if (targetLine == null || targetLine.episodes.isEmpty()) return null;
-        if (ep != null && ep.name != null) {
-            for (Cms.Episode candidate : targetLine.episodes) {
-                if (ep.name.equalsIgnoreCase(candidate.name)) {
-                    return candidate;
-                }
-            }
-        }
-        int idx = fromLine != null && ep != null ? fromLine.episodes.indexOf(ep) : 0;
-        if (idx >= 0 && idx < targetLine.episodes.size()) {
-            return targetLine.episodes.get(idx);
-        }
-        return targetLine.episodes.get(0);
-    }
-
     static void resolvePlayer(
             MainActivity a, Cms.Site s, Cms.Video v, Cms.Line line, Cms.Episode ep) {
         if (a.miniMode) {
@@ -367,6 +350,7 @@ final class PlaybackController {
                             || cleanPath.endsWith(".shtml")
                             || cleanPath.contains("/share/");
             if (Cms.isDirectStreamUrl(rewrittenEpUrl)
+                    || Cms.magnetFromUrl(rewrittenEpUrl) != null
                     || (!s.requiresParser && Cms.isMedia(rewrittenEpUrl) && !looksLikeWebPage)) {
                 openPlayer(a, s, v, ep);
                 return;
@@ -374,7 +358,7 @@ final class PlaybackController {
             if (v != null && v.lines != null) {
                 for (Cms.Line sibling : v.lines) {
                     if (sibling == line) continue;
-                    Cms.Episode match = findMatchingEpisode(sibling, line, ep);
+                    Cms.Episode match = HistoryResumeMatcher.sameEpisodeOnLine(sibling, line, ep);
                     if (match != null && Cms.isDirectStreamUrl(LocalProxy.rewrite(match.url))) {
                         a.activeLine = sibling;
                         a.activeEpisode = match;
@@ -471,11 +455,7 @@ final class PlaybackController {
                                         resolvedCandidate != null
                                                 && resolvedCandidate.url != null
                                                 && !resolvedCandidate.url.trim().isEmpty()
-                                                && (Cms.isMedia(resolvedCandidate.url.trim())
-                                                        || resolvedCandidate
-                                                                .url
-                                                                .trim()
-                                                                .startsWith("magnet:?")
+                                                && (MediaOptions.hasPlaybackAddress(resolvedCandidate.url)
                                                         || (result != null
                                                                 && (result.optInt("parse", 0) != 0
                                                                         || result.optInt("jx", 0)
@@ -491,7 +471,7 @@ final class PlaybackController {
                                                 || altLine.episodes.isEmpty()) {
                                             continue;
                                         }
-                                        Cms.Episode altEp = findMatchingEpisode(altLine, line, ep);
+                                        Cms.Episode altEp = HistoryResumeMatcher.sameEpisodeOnLine(altLine, line, ep);
                                         if (altEp == null || altEp.url == null) continue;
                                         if (looksLikeNetdiskLine(s, altLine, altEp.url)) continue;
                                         try {
@@ -508,8 +488,7 @@ final class PlaybackController {
                                                             ? ""
                                                             : altResolved.url.trim();
                                             if (!altUrl.isEmpty()
-                                                    && (Cms.isMedia(altUrl)
-                                                            || altUrl.startsWith("magnet:?")
+                                                    && (MediaOptions.hasPlaybackAddress(altUrl)
                                                             || altRes.optInt("parse", 0) != 0
                                                             || altRes.optInt("jx", 0) != 0)) {
                                                 result = altRes;
@@ -572,9 +551,7 @@ final class PlaybackController {
                                                 if (url.isEmpty() && finalEp.url != null) {
                                                     String fallbackEpUrl =
                                                             LocalProxy.rewrite(finalEp.url.trim());
-                                                    if (Cms.isMedia(fallbackEpUrl)
-                                                            || fallbackEpUrl.startsWith(
-                                                                    "magnet:?")) {
+                                                    if (MediaOptions.hasPlaybackAddress(fallbackEpUrl)) {
                                                         url = fallbackEpUrl;
                                                         resolved.url = fallbackEpUrl;
                                                     }
@@ -625,8 +602,7 @@ final class PlaybackController {
                                                     }
                                                     return;
                                                 }
-                                                if (!Cms.isMedia(url)
-                                                        && !url.startsWith("magnet:?")) {
+                                                if (!MediaOptions.hasPlaybackAddress(url)) {
                                                     a.changingMiniEpisode = false;
                                                     if (looksLikeNetdiskLine(s, finalLine, url)) {
                                                         failInPlaceSwitch(
@@ -711,14 +687,16 @@ final class PlaybackController {
                             // extract it directly before falling back to external parsers.
                             if (ep.url != null && Cms.isHttp(ep.url)) {
                                 try {
-                                    String html = Cms.fetch(ep.url, s.headers);
+                                    Map<String, String> wrapperHeaders = Cms.inheritedHeaders(s.api, ep.url, s.headers);
+                                    Cms.mergeHeaders(wrapperHeaders, ep.headers);
+                                    String html = Cms.fetch(ep.url, wrapperHeaders);
                                     String embedded = extractEmbeddedStreamUrl(ep.url, html);
                                     if (Cms.isDirectStreamUrl(embedded)) {
                                         final Cms.Episode directEp = new Cms.Episode();
                                         directEp.name = ep.name;
                                         directEp.url = embedded;
                                         directEp.headers.putAll(
-                                                Cms.inheritedHeaders(s.api, embedded, s.headers));
+                                                Cms.inheritedHeaders(ep.url, embedded, wrapperHeaders));
                                         a.ui.post(
                                                 () -> {
                                                     if (serial != a.playbackResolveSerial
@@ -739,7 +717,7 @@ final class PlaybackController {
                                 direct.name = s.name;
                                 direct.url = preferredPrefix;
                                 direct.type = 1;
-                                direct.headers.putAll(s.headers);
+                                direct.headers.putAll(Cms.inheritedHeaders(s.api, direct.url, s.headers));
                                 candidates.add(direct);
                             }
                             if (a.config != null && a.config.parses != null) {
@@ -762,10 +740,9 @@ final class PlaybackController {
                                         String resp = Cms.fetch(targetUrl, p.headers);
                                         if (resp != null && resp.trim().startsWith("{")) {
                                             JSONObject jo = new JSONObject(resp.trim());
-                                            String mediaUrl = jo.optString("url", "").trim();
-                                            if (Cms.isMedia(mediaUrl)) {
-                                                final Cms.Episode resolved =
-                                                        MediaOptions.episode(s, ep, jo);
+                                            final Cms.Episode resolved = MediaOptions.episode(s, ep, jo);
+                                            if (MediaOptions.hasPlaybackAddress(resolved.url)
+                                                    && jo.optInt("parse", 0) == 0 && jo.optInt("jx", 0) == 0) {
                                                 a.ui.post(
                                                         () -> {
                                                             if (serial != a.playbackResolveSerial
@@ -789,7 +766,7 @@ final class PlaybackController {
                                                 || a.isFinishing()) return;
                                         if (Cms.isHttp(finalPrefix + ep.url)) {
                                             resolveWebPage(a, s, v, ep, finalPrefix);
-                                        } else if (Cms.isMedia(ep.url)) {
+                                        } else if (MediaOptions.hasPlaybackAddress(ep.url)) {
                                             clearPlaybackLoading(a);
                                             openPlayer(a, s, v, ep);
                                         } else {
@@ -960,6 +937,7 @@ final class PlaybackController {
                             ThunderCloud.resolve(
                                     a,
                                     magnet,
+                                    thunderCleanupPermission(a),
                                     message -> {
                                         if (ticket == a.generation) state.setText(message);
                                     },
@@ -1158,7 +1136,8 @@ final class PlaybackController {
         if (episode == null || episode.media == null) return;
         for (String key : new String[] {"_eofReconnectCount", "_ioReconnectCount", "_hwRetry",
                 "_stallReconnectCount", "_softwareFallback", "_systemFallback", "_mpvFallback",
-                "_fallbackMode", "_lineHopCount", "_liveManifestRetryCount"}) episode.media.remove(key);
+                "_fallbackMode", "_lineHopCount", "_qualityFallbackTried", "_qualitySwitchSession",
+                "_liveStallRetry", "_liveManifestRetryCount"}) episode.media.remove(key);
     }
 
     static void prepareInPlaceSwitch(MainActivity a, Cms.Line line, Cms.Episode episode) {
@@ -1484,9 +1463,6 @@ final class PlaybackController {
                     sessionOwner.submit(PLAYER_INIT,
                             () -> {
                                 MoviePlayer candidate = null;
-                                // 起播慢提示只弹一次（404 快失败与请求挂起两条路径共用）。
-                                final java.util.concurrent.atomic.AtomicBoolean slowHintShown =
-                                        new java.util.concurrent.atomic.AtomicBoolean();
                                 try {
                                     if (session != a.playbackSession) return;
                                     Map<String, String> mediaHeaders =
@@ -1524,33 +1500,7 @@ final class PlaybackController {
                                                                             ? MoviePlayer.createIjk(
                                                                                     a)
                                                                             : new MoviePlayer(a);
-                                    // 磁力/种子片源等太久时给一条能照做的提示：返回即能换线路。
-                                    // 注意此时 ep.url 已被换成 catpaw 的 /spider/<站点>/<版本>/stream，
-                                    // 不再是 magnet:，所以还要看站点与代理路径。
-                                    final String waitProbe =
-                                            (s == null ? "" : String.valueOf(s.key))
-                                                            .toLowerCase(java.util.Locale.ROOT)
-                                                    + " "
-                                                    + (ep.url == null ? "" : ep.url);
-                                    final boolean magnetWait =
-                                            Cms.magnetFromUrl(ep.url) != null
-                                                    || waitProbe.contains("pomo")
-                                                    || waitProbe.contains("/spider/");
-                                    MoviePlayer.torrentWaitSlowHint =
-                                            magnetWait
-                                                    ? () -> {
-                                                        if (!slowHintShown.compareAndSet(false, true))
-                                                            return;
-                                                        a.ui.post(
-                                                                () -> {
-                                                                    if (a.playStatus != null)
-                                                                        a.playStatus.setText(
-                                                                                "片源还在准备，可按返回键切换到其他线路");
-                                                                    a.toast(
-                                                                            "片源还在准备，可按返回键切换到其他线路");
-                                                                });
-                                                    }
-                                                    : null;
+                                    final boolean magnetWait = PlaybackHealth.isTorrentStartup(ep.url);
                                     String rawPlayUrl =
                                             Cms.isHttp(ep.url) ? Cms.normalizeHttp(ep.url) : ep.url;
                                     String playUrl = rawPlayUrl;
@@ -1604,7 +1554,7 @@ final class PlaybackController {
                                         }
                                     }
                                     if (!isLiveStream && goldNativeRelay && playUrl.equals(rawPlayUrl)
-                                            && MediaDiskCache.isCacheableDirectUrl(rawPlayUrl, declaredMime)) {
+                                            && MediaDiskCache.canRelayRaw(rawPlayUrl, declaredMime)) {
                                         SourceController.ensureProxy(a, a.config);
                                         playUrl = HlsStreamProxy.registerStream(rawPlayUrl, mediaHeaders);
                                     }
@@ -2020,7 +1970,7 @@ final class PlaybackController {
                                                                         }
                                                                     } catch (Exception ignored) {
                                                                     }
-                                                                    a.resumeAt = currentPos;
+                                                                    a.resumeAt = recoveryPosition(a, mp);
                                                                     a.toast("连接波动，正在刷新播放链接并续播…");
                                                                     a.playStatus.setText(
                                                                             "连接波动，正在刷新播放链接…");
@@ -2165,67 +2115,26 @@ final class PlaybackController {
                                                                     && v.lines != null
                                                                     && v.lines.size() > 1
                                                                     && a.activeLine != null) {
-                                                                int curLineIdx =
-                                                                        v.lines.indexOf(
-                                                                                a.activeLine);
-                                                                int hopCount =
-                                                                        ep.media.optInt(
-                                                                                "_lineHopCount", 0);
-                                                                if (curLineIdx >= 0
-                                                                        && hopCount
-                                                                                < Math.min(
-                                                                                        3,
-                                                                                        v.lines
-                                                                                                        .size()
-                                                                                                - 1)) {
-                                                                    Cms.Line nextLine =
-                                                                            v.lines.get(
-                                                                                    (curLineIdx + 1)
-                                                                                            % v
-                                                                                                    .lines
-                                                                                                    .size());
-                                                                    Cms.Episode nextEp =
-                                                                            findMatchingEpisode(
-                                                                                    nextLine,
-                                                                                    a.activeLine,
-                                                                                    a.activeEpisode
-                                                                                                    != null
-                                                                                            ? a.activeEpisode
-                                                                                            : ep);
-                                                                    if (nextEp != null
-                                                                            && nextLine
-                                                                                    != a.activeLine) {
-                                                                        try {
-                                                                            nextEp.media.put(
-                                                                                    "_lineHopCount",
-                                                                                    hopCount + 1);
-                                                                        } catch (
-                                                                                Exception ignored) {
+                                                                int currentIndex = v.lines.indexOf(a.activeLine);
+                                                                int hops = ep.media.optInt("_lineHopCount", 0);
+                                                                int limit = Math.min(3, v.lines.size() - 1) - hops;
+                                                                for (int step = 1; currentIndex >= 0 && step <= limit; step++) {
+                                                                    Cms.Line nextLine = v.lines.get((currentIndex + step) % v.lines.size());
+                                                                    if (nextLine == a.activeLine) continue;
+                                                                    Cms.Episode nextEp = HistoryResumeMatcher.sameEpisodeOnLine(
+                                                                            nextLine, a.activeLine, a.activeEpisode != null ? a.activeEpisode : ep);
+                                                                    if (nextEp == null) continue;
+                                                                    try { nextEp.media.put("_lineHopCount", hops + step); }
+                                                                    catch (Exception ignored) { }
+                                                                    a.resumeAt = recoveryPosition(a, mp);
+                                                                    a.playStatus.setText("当前线路异常，正在切换至 " + nextLine.name + "…");
+                                                                    a.ui.post(() -> {
+                                                                        if (ticket == a.generation && session == a.playbackSession) {
+                                                                            rememberEpisodeOnBackStack(a, nextLine, nextEp);
+                                                                            resolvePlayer(a, s, v, nextLine, nextEp);
                                                                         }
-                                                                        a.resumeAt =
-                                                                                mp
-                                                                                        .getCurrentPosition();
-                                                                        a.playStatus.setText(
-                                                                                "当前线路异常，正在切换至 "
-                                                                                        + nextLine.name
-                                                                                        + "…");
-                                                                        a.ui.post(
-                                                                                () -> {
-                                                                                    if ((ticket == a.generation && session == a.playbackSession)) {
-                                                                                        rememberEpisodeOnBackStack(
-                                                                                                a,
-                                                                                                nextLine,
-                                                                                                nextEp);
-                                                                                        resolvePlayer(
-                                                                                                a,
-                                                                                                s,
-                                                                                                v,
-                                                                                                nextLine,
-                                                                                                nextEp);
-                                                                                    }
-                                                                                });
-                                                                        return true;
-                                                                    }
+                                                                    });
+                                                                    return true;
                                                                 }
                                                             }
                                                             if (tryHistoryCrossSourceFailover(
@@ -2252,51 +2161,19 @@ final class PlaybackController {
                                                             return true;
                                                         });
                                                 a.playStatus.setText("正在加载播放…");
-                                                // 磁力源可能整段请求挂起（不是 404），
-                                                // 所以再用 20 秒超时兜底提示一次。
                                                 if (magnetWait) {
-                                                    final Runnable slowHint =
-                                                            () -> {
-                                                                if (ticket != a.generation
-                                                                        || session
-                                                                                != a.playbackSession
-                                                                        || a.prepared
-                                                                        || !slowHintShown
-                                                                                .compareAndSet(
-                                                                                        false,
-                                                                                        true))
-                                                                    return;
-                                                                if (a.playStatus != null)
-                                                                    a.playStatus.setText(
-                                                                            "片源还在准备，可按返回键切换到其他线路");
-                                                                a.toast(
-                                                                        "片源还在准备，可按返回键切换到其他线路");
-                                                            };
-                                                    a.ui.postDelayed(slowHint, 20000L);
+                                                    a.ui.postDelayed(() -> {
+                                                        if (ticket != a.generation || session != a.playbackSession
+                                                                || a.player != ready || a.prepared || a.isFinishing()
+                                                                || !ready.getLastError().isEmpty()) return;
+                                                        if (a.playStatus != null)
+                                                            a.playStatus.setText("片源还在准备，可按返回键切换到其他线路");
+                                                        a.toast("片源还在准备，可按返回键切换到其他线路");
+                                                    }, 20000L);
                                                 }
                                                 ready.prepareAsync();
-                                                monitorPlayback(a, ticket, session, ready, s, v, ep,
+                                                monitorPlayback(a, ticket, session, ready, s, v, ep, magnetWait,
                                                         new PlaybackHealth(SystemClock.elapsedRealtime()));
-                                                if ("live".equals(s.key)) {
-                                                    JSONArray liveQs =
-                                                            ep.media.optJSONArray("qualities");
-                                                    int curQIdx = ep.media.optInt("_qualityIdx", 0);
-                                                    if (liveQs != null
-                                                            && curQIdx + 1 < liveQs.length()) {
-                                                        a.ui.postDelayed(
-                                                                () -> {
-                                                                    if ((ticket == a.generation && session == a.playbackSession)
-                                                                            && !a.prepared
-                                                                            && a.current != null
-                                                                            && a.current.player) {
-                                                                        tryAdvanceQualityOrLiveStream(
-                                                                                a, ticket, s, v,
-                                                                                ep);
-                                                                    }
-                                                                },
-                                                                7500L);
-                                                    }
-                                                }
                                             });
                                 } catch (Exception | LinkageError ex) {
                                     AppLog.w("PlaybackController", "player init failed", ex);
@@ -2361,14 +2238,24 @@ final class PlaybackController {
     }
 
     private static void monitorPlayback(MainActivity a, int ticket, int session, MoviePlayer owner,
-            Cms.Site site, Cms.Video video, Cms.Episode resolved, PlaybackHealth health) {
+            Cms.Site site, Cms.Video video, Cms.Episode resolved, boolean magnetWait, PlaybackHealth health) {
         if (ticket != a.generation || session != a.playbackSession || a.player != owner
                 || a.isFinishing()) return;
         if (!a.prepared && !owner.getLastError().isEmpty()) return;
         // Completed/error/pause states should not silently start a new playback session.
         boolean expected = a.foreground && (!a.prepared || a.playing);
         int position = owner.getCurrentPosition();
-        if (health.timedOut(SystemClock.elapsedRealtime(), expected, position)) {
+        if (health.timedOut(SystemClock.elapsedRealtime(), expected, position, a.prepared, magnetWait)) {
+            if ("live".equals(site.key)) {
+                if (tryAdvanceQualityOrLiveStream(a, ticket, site, video, resolved)) return;
+                if (!resolved.media.optBoolean("_liveStallRetry")) {
+                    try { resolved.media.put("_liveStallRetry", true); }
+                    catch (Exception ignored) { }
+                    a.resumeAt = 0;
+                    playerPage(a, site, video, resolved);
+                    return;
+                }
+            }
             int retries = a.activeEpisode == null ? 2
                     : a.activeEpisode.media.optInt("_stallReconnectCount", 0);
             if (a.activeLine != null && a.activeEpisode != null && retries < 2) {
@@ -2377,9 +2264,7 @@ final class PlaybackController {
                 } catch (Exception ignored) {}
                 Cms.Line line = a.activeLine;
                 Cms.Episode episode = a.activeEpisode;
-                int resume = Math.max(position, a.resumeAt);
-                if (a.playbackControls != null)
-                    resume = Math.max(resume, a.playbackControls.pendingResumeMs);
+                int resume = recoveryPosition(a, owner);
                 prepareInPlaceSwitch(a, line, episode);
                 a.resumeAt = resume > 0 ? resume : -1;
                 if (a.playStatus != null) a.playStatus.setText("播放长时间无进展，正在重新解析续播…");
@@ -2397,7 +2282,7 @@ final class PlaybackController {
             return;
         }
         a.ui.postDelayed(() -> monitorPlayback(a, ticket, session, owner, site, video,
-                resolved, health), 1000L);
+                resolved, magnetWait, health), 1000L);
     }
 
     static boolean isPlayerLocked(MainActivity a) {
@@ -2716,40 +2601,28 @@ final class PlaybackController {
         if (commit) scheduleHide(a);
     }
 
+    private static int recoveryPosition(MainActivity a, MoviePlayer player) {
+        int pending = a.playbackControls == null ? 0 : a.playbackControls.pendingResumeMs;
+        return PlaybackHealth.recoveryPosition(player == null ? 0 : player.getCurrentPosition(),
+                a.resumeAt, pending);
+    }
+
     static boolean tryAdvanceQualityOrLiveStream(
             MainActivity a, int ticket, Cms.Site s, Cms.Video v, Cms.Episode ep) {
-        if ("live".equals(s.key) && a.prefs != null && ep.url != null && !ep.url.isEmpty()) {
-            String failedMetrics =
-                    LiveQualityPolicy.recordStreamFailure(
-                            a.prefs.getString(Prefs.LIVE_STREAM_METRICS, ""),
-                            ep.url,
-                            System.currentTimeMillis());
+        if (ticket != a.generation || a.isFinishing()) return false;
+        final int playbackSession = a.playbackSession;
+        if (ep.media.optInt("_qualitySwitchSession", Integer.MIN_VALUE) == playbackSession) return true;
+        final boolean live = "live".equals(s.key);
+        if (live && a.prefs != null && ep.url != null && !ep.url.isEmpty()) {
+            String failedMetrics = LiveQualityPolicy.recordStreamFailure(
+                    a.prefs.getString(Prefs.LIVE_STREAM_METRICS, ""), ep.url, System.currentTimeMillis());
             a.prefs.edit().putString(Prefs.LIVE_STREAM_METRICS, failedMetrics).apply();
         }
-        JSONArray qualities = ep.media.optJSONArray("qualities");
-        int qIdx = ep.media.optInt("_qualityIdx", 0);
-        if (qualities == null || qIdx + 1 >= qualities.length()) return false;
-        JSONObject nextQ = qualities.optJSONObject(qIdx + 1);
-        String nextUrl = nextQ != null ? nextQ.optString("url", "") : "";
-        if (nextUrl.isEmpty()) return false;
-        try {
-            ep.media.put("_qualityIdx", qIdx + 1);
-            ep.media.remove("_softwareFallback");
-            ep.media.remove("_systemFallback");
-            ep.media.remove("_mpvFallback");
-        } catch (Exception ignored) {
-        }
-        applyCandidateHeaders(s, ep, nextQ);
-        if (LiveQualityPolicy.isEmbyLiveUrl(nextUrl)) {
-            a.ui.post(
-                    () -> {
-                        if (ticket == a.generation) {
-                            LiveController.playEmbyLiveAsync(a, s, v, ep, nextUrl);
-                        }
-                    });
-            return true;
-        }
-        ep.url = LocalProxy.rewrite(nextUrl);
+        JSONObject nextQ = MediaOptions.nextQuality(ep.media, live);
+        if (nextQ == null) return false;
+        String nextUrl = nextQ.optString("url", "");
+        try { ep.media.put("_qualitySwitchSession", playbackSession); }
+        catch (Exception ignored) { }
         String qName = nextQ.optString("name", "备用线路");
         if (a.playStatus != null) {
             a.playStatus.setText("正在切换至 " + qName + "…");
@@ -2757,28 +2630,35 @@ final class PlaybackController {
         if (a.playerChrome != null) {
             a.playerChrome.setLoadingStatus("正在切换至 " + qName + "…", null);
         }
-        a.ui.post(
-                () -> {
-                    if (ticket == a.generation) playerPage(a, s, v, ep);
-                });
+        a.ui.post(() -> {
+            if (ticket != a.generation || playbackSession != a.playbackSession || a.isFinishing()) return;
+            ep.media.remove("_qualitySwitchSession");
+            MediaOptions.advanceQuality(ep.media, nextQ, live);
+            for (String option : new String[]{"_hwRetry", "_softwareFallback", "_systemFallback",
+                    "_mpvFallback", "_liveStallRetry", "_liveManifestRetryCount"}) ep.media.remove(option);
+            a.resumeAt = live ? 0 : recoveryPosition(a, a.player);
+            applyCandidateHeaders(s, ep, nextQ);
+            if (LiveQualityPolicy.isEmbyLiveUrl(nextUrl)) {
+                LiveController.playEmbyLiveAsync(a, s, v, ep, nextUrl);
+            } else {
+                ep.url = MediaOptions.normalizeCandidateUrl(nextUrl);
+                if (Cms.magnetFromUrl(ep.url) != null || ep.url.regionMatches(true, 0, "webview://", 0, 10))
+                    openPlayer(a, s, v, ep);
+                else playerPage(a, s, v, ep);
+            }
+        });
         return true;
     }
 
     static void applyCandidateHeaders(Cms.Site s, Cms.Episode ep, JSONObject qObj) {
         if (ep == null || qObj == null) return;
+        String target = qObj.optString("url", "");
         ep.headers.clear();
         if (s != null && !"live".equals(s.key)) {
-            ep.headers.putAll(s.headers);
+            ep.headers.putAll(Cms.inheritedHeaders(s.api, target, s.headers));
         }
         JSONObject hs = qObj.optJSONObject("headers");
-        if (hs != null) {
-            java.util.Iterator<String> keys = hs.keys();
-            while (keys.hasNext()) {
-                String k = keys.next();
-                String val = hs.optString(k, "");
-                if (!val.isEmpty()) ep.headers.put(k, val);
-            }
-        }
+        if (hs != null) MediaOptions.headers(ep.headers, hs);
         if (s != null && "live".equals(s.key)) {
             s.headers.clear();
             s.headers.putAll(ep.headers);
@@ -2787,15 +2667,7 @@ final class PlaybackController {
                 s.api = qObj.optString("url", "");
             }
         }
-        String mime = qObj.optString("mimeType", "").trim();
-        JSONObject drm = qObj.optJSONObject("drm");
-        try {
-            if (!mime.isEmpty()) ep.media.put("mimeType", mime);
-            else ep.media.remove("mimeType");
-            if (drm != null) ep.media.put("drm", new JSONObject(drm.toString()));
-            else ep.media.remove("drm");
-        } catch (Exception ignored) {
-        }
+        MediaOptions.applyCandidateMedia(ep.media, qObj, true);
     }
 
     static void savePlaybackHistoryOnPrepared(MainActivity a) {
@@ -2837,8 +2709,6 @@ final class PlaybackController {
     }
 
     static void releasePlayer(MainActivity a) {
-        // 离开播放页就把磁力等待提示摘掉，避免残留回调打到别的页面上。
-        MoviePlayer.torrentWaitSlowHint = null;
         // Invalidate BEFORE release: queued init/native/surface callbacks may still arrive.
         a.playbackSession++;
         a.playbackLifecycle.invalidate();
@@ -2854,8 +2724,7 @@ final class PlaybackController {
         a.clearLiveNumber();
         savePlaybackHistory(a, true);
         // 退出播放/切集/播完都走这里：按设置决定是否删掉本次迅雷云添加的条目
-        ThunderCloud.releasePlayback(
-                a, a.prefs != null && a.prefs.getBoolean(Prefs.THUNDER_CLEANUP, false));
+        ThunderCloud.releasePlayback(a, thunderCleanupPermission(a));
         stopEmbySession(a);
         a.miniMode = false;
         a.miniDetails = null;
@@ -2875,6 +2744,12 @@ final class PlaybackController {
         a.playbackLifecycle.releaseActive();
         VideoOutput.setWindowHdrMode(a, false);
         a.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    private static ThunderCleanupPolicy.Permission thunderCleanupPermission(MainActivity a) {
+        final android.content.SharedPreferences profile = a.prefs;
+        return () -> profile != null && a.prefs == profile
+                && profile.getBoolean(Prefs.THUNDER_CLEANUP, false);
     }
 
     static boolean dispatchPlaybackKey(MainActivity a, KeyEvent event) {

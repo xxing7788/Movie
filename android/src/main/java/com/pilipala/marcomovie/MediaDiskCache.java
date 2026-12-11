@@ -113,10 +113,26 @@ public final class MediaDiskCache {
     }
 
     public static boolean isCacheableDirectUrl(String url, String declaredMime) {
+        if (!canRelayRaw(url, declaredMime)) return false;
+        // An opaque URL may return an adaptive manifest, redirect or share page.
+        // Caching it at /kcache/<id> destroys the manifest's relative URL base.
+        if (declaredMime != null) {
+            String mime = declaredMime.toLowerCase(Locale.ROOT);
+            if (mime.startsWith("video/") || mime.startsWith("audio/")
+                    || mime.equals("application/mp4") || mime.equals("application/x-matroska")
+                    || mime.equals("application/ogg")) return true;
+        }
+        String path = url.split("[?#]", 2)[0].toLowerCase(Locale.ROOT);
+        return path.matches(".*\\.(mp4|m4v|mkv|mov|flv|webm|avi|wmv|asf|mpg|mpeg|m2ts|mts|ts|vob|3gp|mp3|m4a|aac|flac|wav|ogg|opus)$");
+    }
+
+    /** Keep the native-account relay available even where a file type is not declared. */
+    static boolean canRelayRaw(String url, String declaredMime) {
         if (url == null || !Cms.isHttp(url)) return false;
         if (HlsStreamProxy.looksLikeHls(url, declaredMime)) return false;
-        if (declaredMime != null && declaredMime.toLowerCase(Locale.ROOT).contains("dash")) {
-            return false;
+        if (declaredMime != null) {
+            String mime = declaredMime.toLowerCase(Locale.ROOT);
+            if (mime.contains("dash") || mime.contains("ms-sstr")) return false;
         }
         try {
             URI u = new URI(url);
@@ -125,7 +141,9 @@ public final class MediaDiskCache {
             return false;
         }
         String lower = url.split("[?#]", 2)[0].toLowerCase(Locale.ROOT);
-        if (lower.endsWith(".mpd") || lower.endsWith(".m3u8") || lower.endsWith(".m3u")) {
+        if (lower.endsWith(".mpd") || lower.endsWith(".m3u8") || lower.endsWith(".m3u")
+                || lower.contains(".ism/manifest") || lower.contains(".isml/manifest")
+                || lower.endsWith(".ism") || lower.endsWith(".isml")) {
             return false;
         }
         return true;

@@ -33,42 +33,39 @@ final class MediaOptions {
             String magnet = Cms.magnetFromUrl(original.url);
             if (magnet != null) out.url = magnet;
         }
+        Map<String, String> resultHeaders = new LinkedHashMap<>();
+        addHeaders(resultHeaders, result.opt("headers"));
+        addHeaders(resultHeaders, result.opt("header"));
+        for (String key : new String[] {"User-Agent", "UA", "ua"})
+            if (!result.optString(key).isEmpty())
+                put(resultHeaders, "User-Agent", result.optString(key));
+        for (String key : new String[] {"Referer", "referer"})
+            if (!result.optString(key).isEmpty())
+                put(resultHeaders, "Referer", result.optString(key));
+        out.url = stripInlineHeaders(out.url, resultHeaders);
+        out.headers.putAll(baseHeaders(site, original, out.url));
+        Cms.mergeHeaders(out.headers, resultHeaders);
         if (qualities.length() > 0) {
             for (int i = 0; i < qualities.length(); i++) {
                 JSONObject q = qualities.optJSONObject(i);
-                if (q == null) continue;
-                Map<String, String> inlineHeaders = new LinkedHashMap<>();
-                String cleanUrl = stripInlineHeaders(q.optString("url", ""), inlineHeaders);
-                if (!cleanUrl.isEmpty()) {
-                    q.put("url", cleanUrl);
-                }
-                if (!inlineHeaders.isEmpty()) {
-                    JSONObject qHeaders = q.optJSONObject("headers");
-                    if (qHeaders == null) qHeaders = new JSONObject();
-                    for (Map.Entry<String, String> entry : inlineHeaders.entrySet()) {
-                        qHeaders.put(entry.getKey(), entry.getValue());
-                    }
-                    q.put("headers", qHeaders);
+                String rawAddress = q.optString("url", "");
+                String cleanUrl = stripInlineHeaders(rawAddress, new LinkedHashMap<>());
+                Map<String, String> scoped = baseHeaders(site, original, cleanUrl);
+                Cms.mergeHeaders(scoped, Cms.inheritedHeaders(out.url, cleanUrl, resultHeaders));
+                addHeaders(scoped, q.opt("headers"));
+                addHeaders(scoped, q.opt("header"));
+                stripInlineHeaders(rawAddress, scoped);
+                q.put("url", cleanUrl);
+                q.remove("header");
+                q.put("headers", new JSONObject(scoped));
+                if (i == 0 && cleanUrl.equals(out.url)) {
+                    out.headers.clear();
+                    out.headers.putAll(scoped);
+                    applyCandidateMedia(out.media, q, false);
                 }
             }
             out.media.put("qualities", qualities);
         }
-        out.headers.putAll(Cms.inheritedHeaders(site.api, out.url, site.headers));
-        Cms.mergeHeaders(
-                out.headers, Cms.inheritedHeaders(original.url, out.url, original.headers));
-        Object value = result.opt("header");
-        if (value instanceof String)
-            try {
-                value = new JSONObject((String) value);
-            } catch (JSONException ignored) {
-            }
-        if (value instanceof JSONObject) headers(out.headers, (JSONObject) value);
-        for (String key : new String[] {"User-Agent", "UA", "ua"})
-            if (!result.optString(key).isEmpty())
-                put(out.headers, "User-Agent", result.optString(key));
-        for (String key : new String[] {"Referer", "referer"})
-            if (!result.optString(key).isEmpty())
-                put(out.headers, "Referer", result.optString(key));
         Object subtitles = result.opt("subtitles");
         if (subtitles == null) subtitles = result.opt("subs");
         if (subtitles == null) subtitles = result.opt("subt");
@@ -99,8 +96,63 @@ final class MediaOptions {
             out.media.remove("danmaku");
             out.media.remove("danmakuList");
         }
-        out.url = stripInlineHeaders(out.url, out.headers);
         return out;
+    }
+
+    private static Map<String, String> baseHeaders(Cms.Site site, Cms.Episode original, String address) {
+        Map<String, String> headers = Cms.inheritedHeaders(site.api, address, site.headers);
+        Cms.mergeHeaders(headers, Cms.inheritedHeaders(original.url, address, original.headers));
+        return headers;
+    }
+
+    private static void addHeaders(Map<String, String> target, Object value) {
+        if (value instanceof String) try { value = new JSONObject((String) value); }
+        catch (JSONException ignored) { return; }
+        if (value instanceof JSONObject) headers(target, (JSONObject) value);
+    }
+
+    static JSONObject nextQuality(JSONObject media, boolean live) {
+        JSONArray qualities = media.optJSONArray("qualities");
+        if (qualities == null || qualities.length() < 2) return null;
+        int count = qualities.length();
+        int current = Math.max(0, Math.min(count - 1, media.optInt("_qualityIdx", 0)));
+        int tried = Math.max(0, media.optInt("_qualityFallbackTried", 0));
+        for (int step = 1; step < count && tried + step < count; step++) {
+            int index = current + step;
+            if (!live && index >= count) break;
+            JSONObject candidate = qualities.optJSONObject(index % count);
+            if (candidate == null) continue;
+            String address = candidate.optString("url", "");
+            if (hasPlaybackAddress(address) || (live && LiveQualityPolicy.isEmbyLiveUrl(address))) {
+                try {
+                    return new JSONObject(candidate.toString()).put("_nextIndex", index % count)
+                            .put("_nextTried", tried + step);
+                } catch (JSONException ignored) { return null; }
+            }
+        }
+        return null;
+    }
+
+    static void advanceQuality(JSONObject media, JSONObject selected, boolean live) {
+        try {
+            media.put("_qualityIdx", selected.optInt("_nextIndex", 0));
+            if (live) media.put("_qualityFallbackTried", selected.optInt("_nextTried", 0));
+        } catch (JSONException ignored) { }
+    }
+
+    static void applyCandidateMedia(JSONObject media, JSONObject candidate, boolean switching) {
+        String mime = mime(candidate);
+        JSONObject drm = candidate.optJSONObject("drm");
+        if (switching) {
+            media.remove("mimeType");
+            media.remove("type");
+            media.remove("format");
+            media.remove("drm");
+        }
+        try {
+            if (mime != null && !mime.isEmpty()) media.put("mimeType", mime);
+            if (drm != null) media.put("drm", new JSONObject(drm.toString()));
+        } catch (JSONException ignored) { }
     }
 
     static String extractDanmakuUrl(JSONObject result) {
@@ -187,23 +239,23 @@ final class MediaOptions {
         }
     }
 
+    static boolean hasPlaybackAddress(String value) {
+        String address = normalizeCandidateUrl(value);
+        return Cms.isMedia(address) || Cms.magnetFromUrl(address) != null
+                || (address.regionMatches(true, 0, "webview://", 0, 10)
+                        && Cms.isHttp(address.substring(10).trim()));
+    }
+
     static boolean looksLikePlayableUrl(String s) {
-        if (s == null) return false;
-        String t = s.trim();
-        if (t.isEmpty()) return false;
-        return Cms.isMedia(t)
-                || t.startsWith("magnet:?")
-                || t.regionMatches(true, 0, "proxy://", 0, 8)
-                || t.regionMatches(true, 0, "push://", 0, 7)
-                || t.startsWith("http://")
-                || t.startsWith("https://");
+        return hasPlaybackAddress(s)
+                || (s != null && s.trim().regionMatches(true, 0, "push://", 0, 7));
     }
 
     static String normalizeCandidateUrl(String raw) {
         if (raw == null) return "";
         String t = raw.trim();
         if (t.isEmpty()) return "";
-        return ProxyAddress.rewrite(t);
+        return ProxyAddress.rewrite(t.startsWith("//") ? "https:" + t : t);
     }
 
     static String extractPlayUrl(Object rawUrl, JSONArray qualities) {
@@ -237,21 +289,28 @@ final class MediaOptions {
         if (rawUrl instanceof JSONArray) {
             JSONArray arr = (JSONArray) rawUrl;
             if (arr.length() == 0) return "";
-            // Case 1: Array of JSONObjects [{"name":"...", "url":"..."}, ...]
-            if (arr.opt(0) instanceof JSONObject) {
+            // Object alternatives carry their own headers and media declaration. Never
+            // select a placeholder/unsupported URL before the first valid quality.
+            boolean hasObjects = false;
+            for (int i = 0; i < arr.length(); i++) if (arr.opt(i) instanceof JSONObject) hasObjects = true;
+            if (hasObjects) {
                 String firstUrl = "";
                 for (int i = 0; i < arr.length(); i++) {
                     JSONObject item = arr.optJSONObject(i);
-                    if (item == null) continue;
-                    String name = item.optString("name", item.optString("label", "线路 " + (i + 1)));
-                    String u = normalizeCandidateUrl(item.optString("url", ""));
-                    if (!u.isEmpty()) {
-                        if (firstUrl.isEmpty()) firstUrl = u;
-                        try {
-                            qualities.put(new JSONObject().put("name", name).put("url", u));
-                        } catch (JSONException ignored) {
+                    String name = item == null ? "线路 " + (i + 1)
+                            : item.optString("name", item.optString("label", "线路 " + (i + 1)));
+                    String u = normalizeCandidateUrl(item == null ? arr.optString(i, "")
+                            : item.optString("url", item.optString("playUrl", "")));
+                    if (!looksLikePlayableUrl(u)) continue;
+                    if (firstUrl.isEmpty()) firstUrl = u;
+                    try {
+                        JSONObject quality = new JSONObject().put("name", name).put("url", u);
+                        if (item != null) for (String key : new String[]{
+                                "headers", "header", "mimeType", "type", "format", "drm"}) {
+                            if (item.has(key)) quality.put(key, item.opt(key));
                         }
-                    }
+                        qualities.put(quality);
+                    } catch (JSONException ignored) { }
                 }
                 return firstUrl;
             }
@@ -264,7 +323,7 @@ final class MediaOptions {
                 for (int i = 0; i + 1 < arr.length(); i += 2) {
                     String label = arr.optString(i, "画质 " + (i / 2 + 1)).trim();
                     String u = normalizeCandidateUrl(arr.optString(i + 1, ""));
-                    if (!u.isEmpty()) {
+                    if (looksLikePlayableUrl(u)) {
                         if (firstUrl.isEmpty()) firstUrl = u;
                         try {
                             qualities.put(

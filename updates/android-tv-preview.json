@@ -1,13 +1,13 @@
 {
   "schema": 1,
   "platform": "android-tv",
-  "versionName": "0.6.5",
-  "versionCode": 107,
+  "versionName": "0.6.22",
+  "versionCode": 124,
   "minSdk": 23,
-  "size": 62589509,
-  "sha256": "79efab84a3251510c2b9640592a8a9fa14092a1fb3a11a4c0b40895a47a0db12",
-  "url": "https://github.com/xxing7788/Movie/releases/download/android-tv-v0.6.5/Movie-0.6.5-android-tv.apk",
-  "githubUrl": "https://github.com/xxing7788/Movie/releases/download/android-tv-v0.6.5/Movie-0.6.5-android-tv.apk",
+  "size": 62618181,
+  "sha256": "ecdcc444ee1b1d03c52a82c831913f2330e257ca3f4cbd426c5eb1826930db1d",
+  "url": "https://github.com/xxing7788/Movie/releases/download/android-tv-v0.6.22/Movie-0.6.22-android-tv.apk",
+  "githubUrl": "https://github.com/xxing7788/Movie/releases/download/android-tv-v0.6.22/Movie-0.6.22-android-tv.apk",
   "prerelease": false,
-  "notes": "Movie 0.6.5 · Android TV（版本码 107）\n\n- 修复 HLS 预取阻塞：无需等下一分片的尾部完整下载，有数据就交给播放器；保留既有预取及其内存上限。\n- 相邻分片遇到 HTTP 429 或账号拒绝时停止额外预取，不再取消正在供播放器读取的正常分片。退出和账号失效时仍释放请求。\n- 本地用带画面和音轨的合成内容验证了反复慢片尾、字节完整性及取消行为。尚未复测真实电视与实际片源，不能据此保证所有卡顿消失。\n- 保留旧包名和原签名，可在旧 TV 版上覆盖更新。不更改手机版本、手机更新清单或电视测试通道。\n\n独立维护版本，保留原项目作者、GPL-3.0-only 及第三方声明。更新时请直接覆盖安装，不要卸载旧版。"
+  "notes": "Movie 0.6.22 · Android TV 正式版（版本码 124）\n\n- 修复部分直连视频重复请求、首段等待和一次性链接起播失败，改善快进后续读及断流恢复。\n- 优化金牌影院等 HLS 片源的预取、慢分片与播放中断处理；切集和退出时释放中转会话。\n- 修复部分猫源候选线路丢失请求头、格式误判及换线串集。直播中断支持有限换线和重连，暂停、后台和回看不触发这条重连路径。\n- 保留用户选择的播放内核和已有设置。仅适用于 Android TV，建议直接覆盖安装，无需卸载旧版。\n\n已完成本地回归、两次一致构建和电视覆盖安装；未对所有真实片源做长时间播放验收。\n独立维护版，保留原作者 Pilipala、GPL-3.0-only 和第三方声明。"
 }

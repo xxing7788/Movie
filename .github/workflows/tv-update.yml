@@ -1,0 +1,43 @@
+name: Publish verified TV update
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published TV tag (android-tv-vX.Y.Z)
+        required: true
+        type: string
+permissions:
+  contents: write
+concurrency:
+  group: movie-tv-update
+  cancel-in-progress: false
+jobs:
+  verify-and-publish:
+    if: >-
+      github.repository == 'xxing7788/Movie' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'release' && !github.event.release.prerelease &&
+      startsWith(github.event.release.tag_name, 'android-tv-v')))
+    timeout-minutes: 12
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Check public APK, signer and source before changing either feed
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          python3 scripts/test_sync_tv_release.py
+          python3 scripts/sync_tv_release.py --tag "$RELEASE_TAG" --write
+      - name: Publish only the two TV pointers, without force
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add -- updates/android-tv.json updates/android-tv-preview.json
+          if git diff --cached --quiet; then exit 0; fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Update verified Android TV feeds"
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin HEAD:main

@@ -75,12 +75,14 @@ def download(asset, tag, filename, limit):
 
 
 def signer(apk, jar):
+    print("Verifier: Android Build Tools", jar.parents[1].name if isinstance(jar, Path) else "test")
     result = subprocess.run(['java', '-jar', str(jar), 'verify', '--print-certs', str(apk)],
                             capture_output=True, timeout=120)
-    matches = re.findall(rb'^Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]{64})\s*$',
+    require(result.returncode == 0, f'apksigner verification failed (exit {result.returncode})')
+    matches = re.findall(rb'^Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F]{64})\s*$',
                          result.stdout, re.MULTILINE)
-    require(result.returncode == 0 and [s.decode().lower() for s in matches] == [EXPECTED_SIGNER],
-            'Invalid APK signature or unexpected signer')
+    require(len(matches) == 1, f'Expected exactly one signer, parsed {len(matches)}')
+    require(matches[0].decode().lower() == EXPECTED_SIGNER, 'Unexpected TV signer')
 
 
 def manifest(release, tag, jar):
@@ -141,7 +143,10 @@ def main():
         tools = Path(os.environ['ANDROID_HOME'])/'build-tools'
         versions = [p for p in tools.glob('*/lib/apksigner.jar')
                     if re.fullmatch(r'\d+\.\d+\.\d+', p.parents[1].name)]
-        jar = max(versions, key=lambda p: tuple(map(int, p.parents[1].name.split('.'))))
+        # Use the same verifier generation as the local signed release pipeline.
+        supported = [p for p in versions if p.parents[1].name.startswith('35.')]
+        require(supported, 'Android Build Tools 35.x is required on the runner')
+        jar = max(supported, key=lambda p: tuple(map(int, p.parents[1].name.split('.'))))
     release = json.loads(direct(API + '/releases/tags/' + args.tag, 1024 * 1024))
     candidate = manifest(release, args.tag, jar)
     pending = {}

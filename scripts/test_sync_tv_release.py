@@ -73,6 +73,12 @@ class ReleaseChecks(unittest.TestCase):
     def test_reject_wrong_signer(self):
         with patch.object(sync.subprocess, 'run') as run:
             run.return_value.returncode = 0
+            run.return_value.stdout = b'Signer #1 certificate SHA-256 digest: ' + sync.EXPECTED_SIGNER.encode() + b'\n'
+            sync.signer('fixture.apk', 'fixture.jar')
+            run.return_value.returncode = 1
+            with self.assertRaises(ValueError):
+                sync.signer('fixture.apk', 'fixture.jar')
+            run.return_value.returncode = 0
             run.return_value.stdout = b'Signer #1 certificate SHA-256 digest: ' + b'0' * 64
             with self.assertRaises(ValueError):
                 sync.signer('fixture.apk', 'fixture.jar')

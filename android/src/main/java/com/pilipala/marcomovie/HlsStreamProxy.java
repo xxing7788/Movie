@@ -64,13 +64,13 @@ public final class HlsStreamProxy {
             if (prefetch != null) prefetch.close();
         }
 
-        int registerUrl(String url) {
+        synchronized int registerUrl(String url) {
             Integer existing = urlToId.get(url);
             if (existing != null) return existing;
             int assigned = nextId.getAndIncrement();
-            Integer raced = urlToId.putIfAbsent(url, assigned);
-            if (raced != null) return raced;
+            // Publish the reverse mapping before another playlist can return this id.
             idToUrl.put(assigned, url);
+            urlToId.put(url, assigned);
             return assigned;
         }
 

@@ -42,7 +42,8 @@ final class MediaOptions {
         for (String key : new String[] {"Referer", "referer"})
             if (!result.optString(key).isEmpty())
                 put(resultHeaders, "Referer", result.optString(key));
-        out.url = stripInlineHeaders(out.url, resultHeaders);
+        // Inline credentials belong only to this URL, not even to a same-host alternative.
+        out.url = stripInlineHeaders(out.url, qualities.length() == 0 ? resultHeaders : new LinkedHashMap<>());
         out.headers.putAll(baseHeaders(site, original, out.url));
         Cms.mergeHeaders(out.headers, resultHeaders);
         if (qualities.length() > 0) {
@@ -284,6 +285,10 @@ final class MediaOptions {
                 return extractPlayUrl(obj.opt("values"), qualities);
             }
             String u = obj.optString("url", obj.optString("playUrl", "")).trim();
+            if (looksLikePlayableUrl(normalizeCandidateUrl(u)) && (obj.has("headers")
+                    || obj.has("header") || obj.has("mimeType") || obj.has("type")
+                    || obj.has("format") || obj.has("drm")))
+                return extractPlayUrl(new JSONArray().put(obj), qualities);
             return normalizeCandidateUrl(u);
         }
         if (rawUrl instanceof JSONArray) {

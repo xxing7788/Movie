@@ -59,7 +59,7 @@ public final class MainActivity extends Activity {
     int playbackResolveSerial;
     volatile int playbackSession; // Invalidates init, surface and native callbacks.
     final PlaybackSession<MoviePlayer> playbackLifecycle = new PlaybackSession<>(
-            MoviePlayer::release, error -> AppLog.w("PlaybackController", "player.release failed", error));
+            MoviePlayer::releaseWithRelay, error -> AppLog.w("PlaybackController", "player.release failed", error));
     GlobalSearchScreen searchScreen;
     Dialog sourceDialog, accountDialog;
     MagnetStream magnetStream;

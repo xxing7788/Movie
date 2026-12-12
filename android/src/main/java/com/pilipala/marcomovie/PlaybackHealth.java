@@ -34,6 +34,11 @@ final class PlaybackHealth {
         } catch (Exception invalid) { return false; }
     }
 
+    static boolean recoverLive(String site, boolean live, boolean catchup,
+            boolean foreground, boolean expected) {
+        return "live".equals(site) && live && !catchup && foreground && expected;
+    }
+
     static int recoveryPosition(int position, int queued, int pendingSeek) {
         if (pendingSeek > 0) return pendingSeek;
         return position > 0 ? position : Math.max(0, queued);

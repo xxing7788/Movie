@@ -477,8 +477,9 @@ public class MoviePlayer {
                                     if (released) return;
                                     AppLog.w("PlaybackError", "code=" + error.errorCode
                                             + " uri=" + briefUrl(uri == null ? null : uri.toString())
-                                            + " cause=" + error.getCause()
-                                            + " body=" + errorBody(error));
+                                            + " cause=" + (error.getCause() == null ? "none"
+                                                    : error.getCause().getClass().getSimpleName())
+                                            + " http=" + responseStatus(error));
                                     if (!hlsFallbackAttempted
                                             && uri != null
                                             && mediaSourceFactory != null) {
@@ -824,6 +825,14 @@ public class MoviePlayer {
                     String fullLower = address.toString().toLowerCase(Locale.ROOT);
                     // Query tokens and display names are not container signatures.
                     int uriType = Util.inferContentType(address);
+                    // The two controller-owned relays already know their format. Probing
+                    // them again can consume a single-use upstream GET before Exo opens it.
+                    String relay = ownedRelayPath(ownedRelay, address.toString());
+                    if ("/hls".equals(relay) || relay.startsWith("/kcache/")) {
+                        startExoPrepare(address, requestHeaders, scope,
+                                "/hls".equals(relay) ? MimeTypes.APPLICATION_M3U8 : declared, ticket);
+                        return null;
+                    }
                     boolean explicitHls = uriType == C.CONTENT_TYPE_HLS;
                     boolean explicitDash = uriType == C.CONTENT_TYPE_DASH;
                     boolean disguised = MediaContentProbe.disguisedPath(address.getPath());
@@ -886,41 +895,25 @@ public class MoviePlayer {
                 });
     }
 
-/** 诊断用：只保留协议/主机/路径，查询串仅留键名，避免把播放令牌写进日志。 */
-/** 只取前 300 字节，够看清片源返回的错误码，又不至于把整页 HTML 写进日志。 */
-    static String errorBody(Throwable error) {
+    // Neither upstream error bodies nor signed paths / local capabilities belong in logs.
+    private static int responseStatus(Throwable error) {
         Throwable cause = error;
-        for (int i = 0; i < 4 && cause != null; i++) {
-            if (cause instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
-                byte[] body = ((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) cause).responseBody;
-                if (body == null || body.length == 0) return "";
-                int n = Math.min(300, body.length);
-                try {
-                    return new String(body, 0, n, "UTF-8").replace('\n', ' ').replace('\r', ' ');
-                } catch (Exception ignored) {
-                    return "<".concat(String.valueOf(body.length)).concat(" bytes>");
-                }
-            }
-            cause = cause.getCause();
+        for (int i = 0; i < 6 && cause != null; i++, cause = cause.getCause()) {
+            if (cause instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)
+                return ((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) cause).responseCode;
         }
-        return "";
+        return -1;
     }
 
     static String briefUrl(String raw) {
         if (raw == null) return "null";
-        String u = raw.trim();
-        boolean local = u.startsWith("http://127.0.0.1") || u.startsWith("http://localhost");
-        int q = u.indexOf('?');
-        String head = q < 0 ? u : u.substring(0, q);
-        if (head.length() > 200) head = head.substring(0, 200) + "…";
-        if (q < 0) return head;
-        if (local) return u.length() > 400 ? u.substring(0, 400) : u;
-        StringBuilder sb = new StringBuilder(head).append('?');
-        for (String pair : u.substring(q + 1).split("&")) {
-            int eq = pair.indexOf('=');
-            sb.append(eq < 0 ? pair : pair.substring(0, eq)).append('&');
-        }
-        return sb.toString();
+        try {
+            java.net.URI address = new java.net.URI(raw.trim());
+            if ("file".equalsIgnoreCase(address.getScheme())) return "file";
+            if ("http".equalsIgnoreCase(address.getScheme()) || "https".equalsIgnoreCase(address.getScheme()))
+                return ProxyAddress.isLoopbackHost(address.getHost()) ? "loopback" : "remote";
+        } catch (Exception ignored) { }
+        return "other";
     }
 
     private void startExoPrepare(
@@ -930,9 +923,8 @@ public class MoviePlayer {
             String resolvedMime,
             int ticket) {
         if (released || (scope != null && scope.cancelled) || ticket != preparation) return;
-        // 诊断：403/404 到底打在哪个地址上，日志里必须能看到。
         AppLog.w("PlaybackUrl", "open " + briefUrl(address == null ? null : address.toString())
-                + " headers=" + requestHeaders.keySet());
+                + " headerCount=" + requestHeaders.size());
         try {
             String userAgent =
                     options.optBoolean("live", false) ? Cms.USER_AGENT : defaultUserAgent(context);
@@ -1787,6 +1779,35 @@ public class MoviePlayer {
                 });
     }
 
+    private volatile String ownedRelay;
+
+    final void ownRelay(String address) { ownedRelay = address; }
+
+    static String ownedRelayPath(String owned, String address) {
+        if (owned == null || !owned.equals(address)) return "";
+        try {
+            java.net.URI parsed = new java.net.URI(owned);
+            if ("http".equalsIgnoreCase(parsed.getScheme()) && parsed.getUserInfo() == null
+                    && ProxyAddress.isLoopbackHost(parsed.getHost()) && parsed.getPort() == ProxyAddress.port)
+                return parsed.getRawPath();
+        } catch (Exception ignored) { }
+        return "";
+    }
+
+    /** The lifecycle owns the relay even if a native backend fails before setDataSource. */
+    final void releaseWithRelay() {
+        try {
+            release();
+        } finally {
+            String relay = ownedRelay;
+            ownedRelay = null;
+            if (relay != null) {
+                HlsStreamProxy.release(relay);
+                MediaDiskCache.release(relay);
+            }
+        }
+    }
+
     public void release() {
         RequestScope activeScope = probeScope;
         if (activeScope != null) activeScope.cancel();
@@ -1979,7 +2000,8 @@ public class MoviePlayer {
                         ((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)
                                         ex)
                                 .responseCode;
-                if (code == 400 || code == 401 || code == 403 || code == 404 || code == 410) {
+                if (code == 400 || code == 401 || code == 403 || code == 404 || code == 410
+                        || code == 416 || code == 429) {
                     return C.TIME_UNSET;
                 }
             }
@@ -1989,6 +2011,9 @@ public class MoviePlayer {
                 }
                 return 400L;
             }
+            // The minimum load count alone does not stop the retry-delay callback.
+            // Return control to recovery / alternate selection on a persistent failure.
+            if (loadErrorInfo.errorCount > (live ? 4 : 6)) return C.TIME_UNSET;
             long cap = live ? 2500L : 4000L;
             return Math.min(cap, 500L * Math.max(1, loadErrorInfo.errorCount));
         }
@@ -2098,7 +2123,7 @@ public class MoviePlayer {
                         ((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)
                                         error)
                                 .responseCode;
-                return code == 408 || code == 429 || (code >= 500 && code < 600);
+                return code == 408 || (code >= 500 && code < 600);
             }
             return error instanceof java.io.IOException;
         }

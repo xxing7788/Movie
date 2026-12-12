@@ -22,7 +22,7 @@ final class PlaybackController {
 final class MainActivity {
     int generation = 1, playbackSession = 1; boolean finishing;
     MoviePlayer player; final Ui ui = new Ui();
-    final PlaybackSession<MoviePlayer> playbackLifecycle = new PlaybackSession<>(MoviePlayer::release, null);
+    final PlaybackSession<MoviePlayer> playbackLifecycle = new PlaybackSession<>(MoviePlayer::releaseWithRelay, null);
     PlaybackSession<MoviePlayer>.Token expectedToken;
     int savedPosition, resumeAt; boolean revokedBeforeHistory, playerLocked, miniMode, prepared, playing, hdrOff;
     Object touchPlayerGesture, miniDetails; Runnable hideLockButton;
@@ -47,6 +47,7 @@ final class VideoOutput {
 final class MoviePlayer {
     static Runnable torrentWaitSlowHint;
     int released, surfaces, sizes;
+    void releaseWithRelay() { release(); }
     void release() { released++; }
     void setSurface(Surface surface) { surfaces++; }
     void setSurfaceSize(int width, int height) { sizes++; }

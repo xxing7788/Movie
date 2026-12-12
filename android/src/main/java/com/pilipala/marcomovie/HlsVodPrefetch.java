@@ -263,6 +263,7 @@ final class HlsVodPrefetch implements AutoCloseable {
     /** Called only for ordinary full GETs, not ranges/keys/init/live. */
     Response take(String address) throws IOException {
         Job current;
+        boolean alreadyFailed;
         synchronized (this) {
             if (closed) return null;
             Plan plan = null; int index = -1;
@@ -284,6 +285,12 @@ final class HlsVodPrefetch implements AutoCloseable {
             }
             workers.purge();
             current = jobs.remove(address);
+            // A speculative gateway failure can be seconds old by the time the player
+            // needs this segment. Never replay it as the result of the foreground GET.
+            // Keep in-flight claims and all permission/rate-limit replies single-shot.
+            Response prior = current == null ? null : current.response;
+            alreadyFailed = prior != null && (prior.code == 502 || prior.code == 504
+                    || prior.code == 408);
             if (current != null) claims.put(address, current);
             for (String next : wanted) {
                 if (suspended || next.equals(address) || jobs.containsKey(next) || claims.containsKey(next)) continue;
@@ -310,6 +317,11 @@ final class HlsVodPrefetch implements AutoCloseable {
             RequestScope.checkCurrent();
             Response result = current.response;
             if (result == null) { misses++; return null; }
+            if (alreadyFailed) {
+                result.close();
+                misses++;
+                return null;
+            }
             if (result.upstream != null || result.buffered != null) {
                 result.onClose = () -> finishClaim(address, current, foreground, cancel);
                 handedOff = true;

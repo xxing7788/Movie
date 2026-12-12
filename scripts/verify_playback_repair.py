@@ -139,7 +139,7 @@ def main():
     tests = build / 'test-classes'
     run('test-ArtworkProducerOwnershipChecks',[sys.executable,ROOT/'scripts/artwork_producer_ownership_checks.py',
         '--javap',args.jdk/'bin'/('javap'+suffix),'--classes',classes])
-    test_names = ['AccountTaskChecks', 'AccountTransportChecks', 'LiveResourceChecks', 'BridgeNetworkChecks', 'ArtworkTasksChecks', 'MetadataOwnershipChecks', 'ScopedCompletionRaceChecks', 'DohBudgetChecks', 'DohScopeChecks', 'RequestCloseSchedulerChecks', 'PlaybackResolveSchedulerChecks', 'CategoryListingCacheChecks', 'HomeRefreshChecks', 'GeneralBugChecks', 'HighQualityUpgradeChecks', 'PlaybackRepairChecks', 'PlaybackReliabilityChecks', 'LocalProxyRangeChecks', 'ChunkedRangeHeaderChecks',
+    test_names = ['AccountTaskChecks', 'AccountTransportChecks', 'LiveResourceChecks', 'BridgeNetworkChecks', 'ArtworkTasksChecks', 'MetadataOwnershipChecks', 'ScopedCompletionRaceChecks', 'DohBudgetChecks', 'DohScopeChecks', 'RequestCloseSchedulerChecks', 'PlaybackResolveSchedulerChecks', 'CategoryListingCacheChecks', 'HomeRefreshChecks', 'GeneralBugChecks', 'HighQualityUpgradeChecks', 'PlaybackRepairChecks', 'PlaybackReliabilityChecks', 'RelayContinuityChecks', 'LocalProxyRangeChecks', 'ChunkedRangeHeaderChecks',
                   'SeekGestureChecks', 'PlaybackFailureChecks', 'GlobalSearchChecks', 'SearchVariantsChecks',
                   'ConfigLibraryChecks', 'ReviewFixChecks', 'ThunderCleanupPolicyChecks', 'SchedulingChecks', 'GoldLoginRepairChecks',
                   'HistoryDynamicSourceChecks', 'GoldReloginChecks', 'GoldAccountRepositoryChecks', 'GoldAccountBoundaryChecks',

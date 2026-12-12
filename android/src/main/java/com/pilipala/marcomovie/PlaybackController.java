@@ -849,10 +849,7 @@ final class PlaybackController {
     }
 
     static void openPlayer(MainActivity a, Cms.Site s, Cms.Video v, Cms.Episode e) {
-        // 诊断：确认这一条到底来自哪个片源/线路，以及交给播放器的原始地址形态。
-        AppLog.w("PlaybackSource", "site=" + (s == null ? "?" : s.key)
-                + " requiresParser=" + (s != null && s.requiresParser)
-                + " ep=" + (e == null ? "?" : e.name)
+        AppLog.w("PlaybackSource", "requiresParser=" + (s != null && s.requiresParser)
                 + " url=" + MoviePlayer.briefUrl(e == null ? null : e.url));
         if (e.url != null) {
             e.url = e.url.trim();
@@ -1149,7 +1146,7 @@ final class PlaybackController {
         stopMagnet(a);
         if (a.player != null) {
             try {
-                if (!a.playbackLifecycle.releaseOwned(a.player)) a.player.release();
+                if (!a.playbackLifecycle.releaseOwned(a.player)) a.player.releaseWithRelay();
             } catch (Exception error) {
                 AppLog.w("PlaybackController", "player.release failed", error);
             }
@@ -1536,7 +1533,7 @@ final class PlaybackController {
                                         }
                                     } else if (!isLiveStream) {
                                         int cacheMb = a.prefs.getInt(Prefs.MEDIA_CACHE_MB, 256);
-                                        if (cacheMb > 0
+                                        if (cacheMb > 0 && !MediaDiskCache.hasSourceRange(mediaHeaders)
                                                 && MediaDiskCache.isCacheableDirectUrl(
                                                         rawPlayUrl, declaredMime)) {
                                             try {
@@ -1558,6 +1555,7 @@ final class PlaybackController {
                                         SourceController.ensureProxy(a, a.config);
                                         playUrl = HlsStreamProxy.registerStream(rawPlayUrl, mediaHeaders);
                                     }
+                                    if (!playUrl.equals(rawPlayUrl)) candidate.ownRelay(playUrl);
                                     candidate.configureDefaultAudio();
                                     candidate.setDataSource(a, Uri.parse(playUrl), mediaHeaders);
                                     try {
@@ -1808,6 +1806,16 @@ final class PlaybackController {
                                                                     || a.player != ready) return;
                                                             if (a.markerHost != null)
                                                                 a.markerHost.abort();
+                                                            if ("live".equals(s.key) && ep.media.optBoolean("live")
+                                                                    && !ep.media.optBoolean("catchupReplay")) {
+                                                                if (recoverLive(a, ticket, session, ready, s, v, ep, a.playing))
+                                                                    return;
+                                                                a.playing = false;
+                                                                stopEmbySession(a);
+                                                                a.playStatus.setText("直播中断，请切换线路或重试");
+                                                                showControls(a, true);
+                                                                return;
+                                                            }
                                                             int curPos = ready.getCurrentPosition();
                                                             int curDur = ready.getDuration();
                                                             if (curDur <= 0
@@ -1919,7 +1927,7 @@ final class PlaybackController {
                                                                     mp.getCurrentPosition();
                                                             if (PlaybackFailure.retryLiveManifest(
                                                                     "live".equals(s.key) && ep.media.optBoolean("live")
-                                                                            && (!a.prepared || a.playing),
+                                                                            && a.foreground && (!a.prepared || a.playing),
                                                                     what, ep.media.optInt("_liveManifestRetryCount", 0))) {
                                                                 try { ep.media.put("_liveManifestRetryCount", 1); }
                                                                 catch (Exception ignored) {}
@@ -1929,7 +1937,7 @@ final class PlaybackController {
                                                                 a.ui.postDelayed(() -> {
                                                                     if (ticket == a.generation && session == a.playbackSession
                                                                             && a.player == ready && !a.isFinishing()
-                                                                            && (!a.prepared || a.playing))
+                                                                            && a.foreground && (!a.prepared || a.playing))
                                                                         playerPage(a, s, v, ep);
                                                                 }, 1000L);
                                                                 return true;
@@ -2177,7 +2185,7 @@ final class PlaybackController {
                                             });
                                 } catch (Exception | LinkageError ex) {
                                     AppLog.w("PlaybackController", "player init failed", ex);
-                                    if (candidate != null) candidate.release();
+                                    if (candidate != null) candidate.releaseWithRelay();
                                     a.ui.post(
                                             () -> {
                                                 if ((ticket == a.generation && session == a.playbackSession)) {
@@ -2237,6 +2245,25 @@ final class PlaybackController {
         }
     }
 
+    /** EOF without an error callback and a stalled stream share one bounded recovery budget. */
+    private static boolean recoverLive(MainActivity a, int ticket, int session, MoviePlayer owner,
+            Cms.Site site, Cms.Video video, Cms.Episode ep, boolean expected) {
+        if (a.isFinishing() || !PlaybackHealth.recoverLive(site.key, ep.media.optBoolean("live"),
+                ep.media.optBoolean("catchupReplay"), a.foreground, expected)) return false;
+        if (tryAdvanceQualityOrLiveStream(a, ticket, site, video, ep, true)) return true;
+        if (ep.media.optBoolean("_liveStallRetry")) return false;
+        try { ep.media.put("_liveStallRetry", true); }
+        catch (Exception ignored) { return false; }
+        if (a.playStatus != null) a.playStatus.setText("直播中断，正在重连…");
+        a.ui.post(() -> {
+            if (ticket != a.generation || session != a.playbackSession || a.player != owner
+                    || a.isFinishing() || !a.foreground || (a.prepared && !a.playing)) return;
+            a.resumeAt = 0;
+            playerPage(a, site, video, ep);
+        });
+        return true;
+    }
+
     private static void monitorPlayback(MainActivity a, int ticket, int session, MoviePlayer owner,
             Cms.Site site, Cms.Video video, Cms.Episode resolved, boolean magnetWait, PlaybackHealth health) {
         if (ticket != a.generation || session != a.playbackSession || a.player != owner
@@ -2246,16 +2273,7 @@ final class PlaybackController {
         boolean expected = a.foreground && (!a.prepared || a.playing);
         int position = owner.getCurrentPosition();
         if (health.timedOut(SystemClock.elapsedRealtime(), expected, position, a.prepared, magnetWait)) {
-            if ("live".equals(site.key)) {
-                if (tryAdvanceQualityOrLiveStream(a, ticket, site, video, resolved)) return;
-                if (!resolved.media.optBoolean("_liveStallRetry")) {
-                    try { resolved.media.put("_liveStallRetry", true); }
-                    catch (Exception ignored) { }
-                    a.resumeAt = 0;
-                    playerPage(a, site, video, resolved);
-                    return;
-                }
-            }
+            if (recoverLive(a, ticket, session, owner, site, video, resolved, expected)) return;
             int retries = a.activeEpisode == null ? 2
                     : a.activeEpisode.media.optInt("_stallReconnectCount", 0);
             if (a.activeLine != null && a.activeEpisode != null && retries < 2) {
@@ -2609,6 +2627,11 @@ final class PlaybackController {
 
     static boolean tryAdvanceQualityOrLiveStream(
             MainActivity a, int ticket, Cms.Site s, Cms.Video v, Cms.Episode ep) {
+        return tryAdvanceQualityOrLiveStream(a, ticket, s, v, ep, false);
+    }
+
+    private static boolean tryAdvanceQualityOrLiveStream(
+            MainActivity a, int ticket, Cms.Site s, Cms.Video v, Cms.Episode ep, boolean requirePlaying) {
         if (ticket != a.generation || a.isFinishing()) return false;
         final int playbackSession = a.playbackSession;
         if (ep.media.optInt("_qualitySwitchSession", Integer.MIN_VALUE) == playbackSession) return true;
@@ -2633,6 +2656,7 @@ final class PlaybackController {
         a.ui.post(() -> {
             if (ticket != a.generation || playbackSession != a.playbackSession || a.isFinishing()) return;
             ep.media.remove("_qualitySwitchSession");
+            if (requirePlaying && (!a.foreground || (a.prepared && !a.playing))) return;
             MediaOptions.advanceQuality(ep.media, nextQ, live);
             for (String option : new String[]{"_hwRetry", "_softwareFallback", "_systemFallback",
                     "_mpvFallback", "_liveStallRetry", "_liveManifestRetryCount"}) ep.media.remove(option);
@@ -2735,7 +2759,7 @@ final class PlaybackController {
         a.playing = false;
         if (a.player != null) {
             try {
-                if (!a.playbackLifecycle.releaseOwned(a.player)) a.player.release();
+                if (!a.playbackLifecycle.releaseOwned(a.player)) a.player.releaseWithRelay();
             } catch (Exception error) {
                 AppLog.w("PlaybackController", "player.release failed", error);
             }

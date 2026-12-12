@@ -1,6 +1,6 @@
 package com.pilipala.marcomovie;
 
-import java.io.ByteArrayOutputStream;
+import java.io.Closeable;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -9,12 +9,10 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -60,6 +58,8 @@ public final class MediaDiskCache {
         long contentLength = -1L;
         String contentType = "application/octet-stream";
         boolean rangeSupported = true;
+        // Only on a fresh probe, never persisted in the JSON metadata.
+        byte[] firstBlock;
     }
 
     private final File rootDir;
@@ -110,6 +110,12 @@ public final class MediaDiskCache {
 
     public long getMaxBytes() {
         return maxBytes;
+    }
+
+    static boolean hasSourceRange(Map<String, String> headers) {
+        if (headers != null) for (String name : headers.keySet())
+            if ("Range".equalsIgnoreCase(name) || "If-Range".equalsIgnoreCase(name)) return true;
+        return false;
     }
 
     public static boolean isCacheableDirectUrl(String url, String declaredMime) {
@@ -181,6 +187,19 @@ public final class MediaDiskCache {
         return sb.toString();
     }
 
+    static void release(String address) {
+        MediaDiskCache cache = currentInstance();
+        if (cache == null || address == null) return;
+        try {
+            URI uri = new URI(address);
+            if (!"http".equalsIgnoreCase(uri.getScheme()) || uri.getUserInfo() != null
+                    || !ProxyAddress.isLoopbackHost(uri.getHost()) || uri.getPort() != ProxyAddress.port
+                    || !uri.getRawPath().matches("/kcache/[a-f0-9]{16}")) return;
+            Session removed = cache.sessions.remove(uri.getRawPath().substring("/kcache/".length()));
+            if (removed != null) removed.close();
+        } catch (java.net.URISyntaxException ignored) { }
+    }
+
     Session getSession(String sid) {
         return sid == null ? null : sessions.get(sid);
     }
@@ -223,7 +242,17 @@ public final class MediaDiskCache {
 
         Meta meta = loadMeta(entryDir);
         if (meta == null) {
-            meta = probeUpstream(session, entryDir);
+            HttpURLConnection probe = openUpstream(session.url, session.headers,
+                    "bytes=0-" + (BLOCK_SIZE - 1));
+            try {
+                int code = probe.getResponseCode();
+                // A 200 is already the full body, even when Accept-Ranges advertises bytes.
+                // A second GET can exhaust a signed URL. Never infer support from the header.
+                if (code != 206 && code != 416) return writePassthrough(probe, method, out);
+                if (code == 206) meta = probeUpstream(probe, entryDir);
+            } finally {
+                disconnect(probe);
+            }
         }
         touchMeta(entryDir);
 
@@ -252,6 +281,7 @@ public final class MediaDiskCache {
             isPartial = true;
         }
 
+        if (start >= BLOCK_SIZE) meta.firstBlock = null;
         long length = (end - start) + 1L;
         StringBuilder head =
                 new StringBuilder("HTTP/1.1 ")
@@ -281,17 +311,24 @@ public final class MediaDiskCache {
         }
 
         long pos = start;
-        while (pos <= end) {
-            long blockIndex = pos / BLOCK_SIZE;
-            int offsetInBlock = (int) (pos % BLOCK_SIZE);
-            byte[] block = getOrFetchBlock(session, entryDir, meta, blockIndex);
-            if (block == null || offsetInBlock >= block.length) {
-                break;
+        try (FullResponse fallback = new FullResponse()) {
+            while (pos <= end) {
+                long blockIndex = pos / BLOCK_SIZE;
+                int offsetInBlock = (int) (pos % BLOCK_SIZE);
+                byte[] block = getOrFetchBlock(session, entryDir, meta, blockIndex, fallback);
+                if (block == null || offsetInBlock >= block.length)
+                    throw new java.io.EOFException("Missing media cache block");
+                int toWrite = (int) Math.min(block.length - offsetInBlock, end - pos + 1);
+                out.write(block, offsetInBlock, toWrite);
+                out.flush();
+                pos += toWrite;
+                if (fallback.body != null) {
+                    // The CDN stopped supporting ranges. Consume the same response to the
+                    // requested end, rather than downloading the growing prefix for every block.
+                    copyExact(fallback.body, out, end - pos + 1);
+                    break;
+                }
             }
-            int available = block.length - offsetInBlock;
-            int toWrite = (int) Math.min((long) available, (end - pos) + 1L);
-            out.write(block, offsetInBlock, toWrite);
-            pos += toWrite;
         }
         out.flush();
         trimIfNeeded();
@@ -300,11 +337,23 @@ public final class MediaDiskCache {
 
     byte[] getOrFetchBlock(Session session, File entryDir, Meta meta, long blockIndex)
             throws IOException {
+        try (FullResponse fallback = new FullResponse()) {
+            return getOrFetchBlock(session, entryDir, meta, blockIndex, fallback);
+        }
+    }
+
+    private byte[] getOrFetchBlock(Session session, File entryDir, Meta meta, long blockIndex,
+            FullResponse fallback) throws IOException {
         File blockFile = new File(entryDir, "b_" + blockIndex + ".bin");
         long blockStart = blockIndex * (long) BLOCK_SIZE;
         long blockEnd = Math.min(meta.contentLength - 1L, blockStart + BLOCK_SIZE - 1L);
         if (blockStart > blockEnd) return new byte[0];
         int expected = (int) (blockEnd - blockStart + 1L);
+        if (blockIndex == 0 && meta.firstBlock != null) {
+            byte[] first = meta.firstBlock;
+            meta.firstBlock = null;
+            return first;
+        }
         if (blockFile.isFile() && blockFile.length() == expected) {
             try {
                 byte[] cached = readFile(blockFile);
@@ -316,14 +365,32 @@ public final class MediaDiskCache {
                 // Another request may trim/clear a block between stat and open. Refetch it.
             }
         }
-        byte[] data = fetchBlockBytes(session, blockStart, blockEnd, meta.contentLength);
+        byte[] data = fetchBlockBytes(session, blockStart, blockEnd, meta.contentLength, fallback);
         cacheBlock(blockFile, data);
         return data;
     }
 
-    private byte[] fetchBlockBytes(Session session, long start, long end, long total)
-            throws IOException {
-        ByteArrayOutputStream result = new ByteArrayOutputStream((int) (end - start + 1));
+    private static void disconnect(HttpURLConnection conn) {
+        if (conn == null) return;
+        RequestScope.detach(conn);
+        conn.disconnect();
+    }
+
+    /** Per downstream GET, never shared with parallel seeks. */
+    private static final class FullResponse implements Closeable {
+        HttpURLConnection connection;
+        InputStream body;
+
+        public void close() {
+            disconnect(connection);
+            connection = null;
+            body = null;
+        }
+    }
+
+    private byte[] fetchBlockBytes(Session session, long start, long end, long total,
+            FullResponse fallback) throws IOException {
+        byte[] result = new byte[(int) (end - start + 1)];
         long position = start;
         while (position <= end) {
             RequestScope.checkCurrent();
@@ -332,29 +399,35 @@ public final class MediaDiskCache {
             try {
                 int code = conn.getResponseCode();
                 if (code == 416) {
-                    RequestScope.detach(conn);
-                    conn.disconnect();
-                    result.write(fetchBlockWithoutRange(session, position, end));
-                    break;
+                    disconnect(conn);
+                    conn = null;
+                    conn = openUpstream(session.url, session.headers, null);
+                    code = conn.getResponseCode();
                 }
-                byte[] data;
+                int offset = (int) (position - start);
                 if (code == 206) {
                     long actualEnd = validateBlockRange(conn, position, end, total);
-                    data = readExactUpTo(conn.getInputStream(), (int) (actualEnd - position + 1));
+                    readFully(conn.getInputStream(), result, offset, (int) (actualEnd - position + 1));
+                    position = actualEnd + 1;
                 } else if (code == 200) {
-                    data = readSliceFromFull(conn.getInputStream(), position,
-                            (int) (end - position + 1));
+                    long len = parseContentLength(conn);
+                    if ((len >= 0 && len != total) || conn.getHeaderField("Content-Range") != null)
+                        throw new IOException("Mismatched full media response");
+                    InputStream body = conn.getInputStream();
+                    copyExact(body, null, position);
+                    readFully(body, result, offset, result.length - offset);
+                    fallback.body = body;
+                    fallback.connection = conn;
+                    conn = null; // ownership transferred to the downstream request
+                    break;
                 } else {
                     throw new IOException("Upstream block HTTP " + code);
                 }
-                result.write(data);
-                position += data.length;
             } finally {
-                RequestScope.detach(conn);
-                conn.disconnect();
+                disconnect(conn);
             }
         }
-        return result.toByteArray();
+        return result;
     }
 
     private static long validateBlockRange(
@@ -387,66 +460,22 @@ public final class MediaDiskCache {
         }
     }
 
-    private byte[] fetchBlockWithoutRange(Session session, long blockStart, long blockEnd)
-            throws IOException {
-        HttpURLConnection retry = openUpstream(session.url, session.headers, null);
-        try {
-            int code = retry.getResponseCode();
-            if (code < 200 || code >= 300) {
-                throw new IOException("Upstream fallback HTTP " + code);
-            }
-            return readSliceFromFull(
-                    retry.getInputStream(), blockStart, (int) (blockEnd - blockStart + 1L));
-        } finally {
-            RequestScope.detach(retry);
-            retry.disconnect();
+    private Meta probeUpstream(HttpURLConnection conn, File entryDir) throws IOException {
+        long[] cr = LocalProxy.parseContentRange(conn.getHeaderField("Content-Range"));
+        if (cr == null || cr[2] <= 0) return null;
+        Meta meta = new Meta();
+        String ct = conn.getContentType();
+        if (ct != null && !ct.trim().isEmpty()) meta.contentType = ct.trim();
+        long expectedEnd = Math.min(BLOCK_SIZE, cr[2]) - 1;
+        long actualEnd = validateBlockRange(conn, 0, expectedEnd, cr[2]);
+        meta.contentLength = cr[2];
+        if (actualEnd == expectedEnd) {
+            byte[] firstBlock = readExactUpTo(conn.getInputStream(), (int) (actualEnd + 1));
+            meta.firstBlock = firstBlock;
+            cacheBlock(new File(entryDir, "b_0.bin"), firstBlock);
         }
-    }
-
-    private Meta probeUpstream(Session session, File entryDir) throws IOException {
-        HttpURLConnection conn =
-                openUpstream(session.url, session.headers, "bytes=0-" + (BLOCK_SIZE - 1));
-        try {
-            int code = conn.getResponseCode();
-            Meta meta = new Meta();
-            String ct = conn.getContentType();
-            if (ct != null && !ct.trim().isEmpty()) meta.contentType = ct.trim();
-
-            if (code == 206) {
-                long[] cr = LocalProxy.parseContentRange(conn.getHeaderField("Content-Range"));
-                if (cr != null && cr[2] > 0) {
-                    long expectedEnd = Math.min(BLOCK_SIZE, cr[2]) - 1;
-                    long actualEnd = validateBlockRange(conn, 0, expectedEnd, cr[2]);
-                    meta.contentLength = cr[2];
-                    meta.rangeSupported = true;
-                    byte[] firstBlock = readExactUpTo(conn.getInputStream(), (int) (actualEnd + 1));
-                    if (actualEnd == expectedEnd)
-                        cacheBlock(new File(entryDir, "b_0.bin"), firstBlock);
-                    saveMeta(entryDir, meta);
-                    return meta;
-                }
-            } else if (code == 200) {
-                long len = parseContentLength(conn);
-                meta.contentLength = len;
-                meta.rangeSupported =
-                        "bytes".equalsIgnoreCase(conn.getHeaderField("Accept-Ranges"));
-                if (len > 0 && len <= BLOCK_SIZE) {
-                    byte[] whole = readExactUpTo(conn.getInputStream(), (int) len);
-                    meta.contentLength = whole.length;
-                    meta.rangeSupported = true;
-                    cacheBlock(new File(entryDir, "b_0.bin"), whole);
-                    saveMeta(entryDir, meta);
-                    return meta;
-                }
-            } else if (code == 416) {
-                meta.rangeSupported = false;
-                return meta;
-            }
-            return meta;
-        } finally {
-            RequestScope.detach(conn);
-            conn.disconnect();
-        }
+        saveMeta(entryDir, meta);
+        return meta;
     }
 
     private boolean passthroughStream(
@@ -456,70 +485,69 @@ public final class MediaDiskCache {
         try {
             int code = conn.getResponseCode();
             if (code == 416 && rangeHeader != null) {
-                RequestScope.detach(conn);
-                conn.disconnect();
+                disconnect(conn);
+                conn = null;
                 conn = openUpstream(session.url, session.headers, null);
-                code = conn.getResponseCode();
                 // A non-range 200 must remain 200; never relabel it as the requested offset.
             }
-            if (code >= 400) {
-                LocalProxy.simple(out, code, "Upstream HTTP " + code);
-                return false;
-            }
-            String ct = conn.getContentType();
-            long len = parseContentLength(conn);
-            String cr = conn.getHeaderField("Content-Range");
-            StringBuilder head =
-                    new StringBuilder("HTTP/1.1 ")
-                            .append(code)
-                            .append(code == 206 ? " Partial Content" : " OK")
-                            .append("\r\nConnection: close\r\nContent-Type: ")
-                            .append(
-                                    ct != null && LocalProxy.safe(ct)
-                                            ? ct
-                                            : "application/octet-stream")
-                            .append("\r\n");
-            if (cr != null && LocalProxy.safe(cr)) {
-                head.append("Content-Range: ").append(cr).append("\r\n");
-            }
-            if (len >= 0) {
-                head.append("Content-Length: ").append(len).append("\r\n\r\n");
-            } else {
-                head.append("Transfer-Encoding: chunked\r\n\r\n");
-            }
-            out.write(head.toString().getBytes(StandardCharsets.ISO_8859_1));
-            if (!"HEAD".equals(method)) {
-                byte[] buf = new byte[64 * 1024];
-                int n;
-                try (InputStream in = conn.getInputStream()) {
-                    if (len >= 0) {
-                        long rem = len;
-                        while (rem > 0
-                                && (n = in.read(buf, 0, (int) Math.min(buf.length, rem))) != -1) {
-                            if (n > 0) {
-                                out.write(buf, 0, n);
-                                rem -= n;
-                            }
-                        }
-                    } else {
-                        while ((n = in.read(buf)) != -1) {
-                            if (n == 0) continue;
-                            out.write(
-                                    (Integer.toHexString(n) + "\r\n")
-                                            .getBytes(StandardCharsets.US_ASCII));
-                            out.write(buf, 0, n);
-                            out.write(new byte[] {13, 10});
-                        }
-                        out.write("0\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+            return writePassthrough(conn, method, out);
+        } finally {
+            disconnect(conn);
+        }
+    }
+
+    private static boolean writePassthrough(HttpURLConnection conn, String method, OutputStream out)
+            throws IOException {
+        int code = conn.getResponseCode();
+        if (code >= 400) {
+            LocalProxy.simple(out, code, "Upstream HTTP " + code);
+            return false;
+        }
+        String ct = conn.getContentType();
+        long len = parseContentLength(conn);
+        String cr = conn.getHeaderField("Content-Range");
+        StringBuilder head =
+                new StringBuilder("HTTP/1.1 ")
+                        .append(code)
+                        .append(code == 206 ? " Partial Content" : " OK")
+                        .append("\r\nConnection: close\r\nContent-Type: ")
+                        .append(
+                                ct != null && LocalProxy.safe(ct)
+                                        ? ct
+                                        : "application/octet-stream")
+                        .append("\r\n");
+        if (cr != null && LocalProxy.safe(cr)) {
+            head.append("Content-Range: ").append(cr).append("\r\n");
+        }
+        if (len >= 0) {
+            head.append("Content-Length: ").append(len).append("\r\n\r\n");
+        } else {
+            head.append("Transfer-Encoding: chunked\r\n\r\n");
+        }
+        out.write(head.toString().getBytes(StandardCharsets.ISO_8859_1));
+        if (!"HEAD".equals(method)) {
+            try (InputStream in = conn.getInputStream()) {
+                if (len >= 0) {
+                    copyExact(in, out, len);
+                } else {
+                    byte[] buf = new byte[64 * 1024];
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        RequestScope.checkCurrent();
+                        if (n == 0) continue;
+                        out.write(
+                                (Integer.toHexString(n) + "\r\n")
+                                        .getBytes(StandardCharsets.US_ASCII));
+                        out.write(buf, 0, n);
+                        out.write(new byte[] {13, 10});
+                        out.flush();
                     }
+                    out.write("0\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
                 }
             }
-            out.flush();
-            return false;
-        } finally {
-            RequestScope.detach(conn);
-            conn.disconnect();
         }
+        out.flush();
+        return false;
     }
 
     static long[] parseRangeHeader(String rangeHeader, long total) {
@@ -560,29 +588,27 @@ public final class MediaDiskCache {
         File[] children = rootDir.listFiles();
         if (children == null || children.length == 0) return;
         long total = 0L;
-        List<File> dirs = new ArrayList<>();
+        List<File> blocks = new ArrayList<>();
         for (File child : children) {
-            if (child.isDirectory()) {
-                File[] blocks = child.listFiles();
-                if (blocks != null) for (File block : blocks)
-                    if (block.isFile() && block.getName().startsWith("b_")
-                            && block.getName().endsWith(".bin")) dirs.add(block);
-                total += directoryBytes(child);
+            if (!child.isDirectory()) continue;
+            File[] files = child.listFiles();
+            if (files == null) continue;
+            for (File file : files) {
+                total += file.length();
+                if (file.getName().startsWith("b_") && file.getName().endsWith(".bin"))
+                    blocks.add(file);
             }
         }
         if (total <= maxBytes) return;
-        Collections.sort(
-                dirs,
-                new Comparator<File>() {
-                    @Override
-                    public int compare(File a, File b) {
-                        return Long.compare(a.lastModified(), b.lastModified());
-                    }
-                });
-        for (File dir : dirs) {
+        // Snapshot ages once, off the sort comparator: avoid O(n log n) filesystem calls
+        // and a changing order if another seek touches the same blocks during eviction.
+        Map<File, Long> ages = new java.util.HashMap<>();
+        for (File block : blocks) ages.put(block, block.lastModified());
+        Collections.sort(blocks, (a, b) -> Long.compare(ages.get(a), ages.get(b)));
+        for (File block : blocks) {
             if (total <= maxBytes) break;
-            long size = dir.length();
-            if (dir.delete()) total -= size;
+            long size = block.length();
+            if (block.delete()) total -= size;
         }
         // If only metadata remains (including cache disabled), remove the empty entries.
         if (total > maxBytes) for (File dir : children) {
@@ -604,11 +630,6 @@ public final class MediaDiskCache {
 
     long totalCachedBytes() {
         return directoryBytes(rootDir);
-    }
-
-    private static long entryLastUsed(File dir) {
-        File meta = new File(dir, "meta.json");
-        return meta.isFile() ? meta.lastModified() : dir.lastModified();
     }
 
     private static long directoryBytes(File file) {
@@ -706,31 +727,37 @@ public final class MediaDiskCache {
         return conn;
     }
 
-    private static byte[] readExactUpTo(InputStream in, int maxBytes) throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(maxBytes, 65536));
-        byte[] buf = new byte[16384];
-        int remaining = maxBytes;
-        while (remaining > 0) {
-            int n = in.read(buf, 0, Math.min(buf.length, remaining));
-            if (n < 0) throw new java.io.EOFException("Truncated media cache block");
-            if (n > 0) {
-                out.write(buf, 0, n);
-                remaining -= n;
-            }
-        }
-        return out.toByteArray();
+    private static byte[] readExactUpTo(InputStream in, int length) throws IOException {
+        byte[] data = new byte[length];
+        readFully(in, data, 0, length);
+        return data;
     }
 
-    private static byte[] readSliceFromFull(InputStream in, long skip, int length)
+    private static void readFully(InputStream in, byte[] target, int offset, int length)
             throws IOException {
-        byte[] discard = new byte[16384];
-        long rem = skip;
-        while (rem > 0) {
-            int n = in.read(discard, 0, (int) Math.min(discard.length, rem));
-            if (n < 0) throw new java.io.EOFException("Truncated media cache prefix");
-            rem -= n;
+        while (length > 0) {
+            RequestScope.checkCurrent();
+            int n = in.read(target, offset, length);
+            if (n <= 0) throw new java.io.EOFException("Truncated media cache block");
+            length -= n;
+            offset += n;
         }
-        return readExactUpTo(in, length);
+    }
+
+    private static void copyExact(InputStream in, OutputStream out, long remaining)
+            throws IOException {
+        if (remaining <= 0) return;
+        byte[] buf = new byte[(int) Math.min(65536L, remaining)];
+        while (remaining > 0) {
+            RequestScope.checkCurrent();
+            int n = in.read(buf, 0, (int) Math.min(buf.length, remaining));
+            if (n <= 0) throw new java.io.EOFException("Truncated media stream");
+            if (out != null) {
+                out.write(buf, 0, n);
+                out.flush();
+            }
+            remaining -= n;
+        }
     }
 
     private static byte[] readFile(File file) throws IOException {
